@@ -64,7 +64,29 @@
           <div class="roster-footer" id="status-summary" aria-live="polite"></div>
         </aside>
       </div>
+      <section class="tasks-panel panel" aria-labelledby="tasks-title">
+        <div class="roster-heading">
+          <h2 id="tasks-title">Tasks</h2>
+          <button type="button" id="open-task" class="primary">+ New task</button>
+        </div>
+        <ul id="task-list" class="task-list"></ul>
+      </section>
     </main>
+    <dialog id="task-dialog" aria-labelledby="new-task-title">
+      <form id="task-form">
+        <h2 id="new-task-title">New task</h2>
+        <label for="task-type">Type</label>
+        <select id="task-type" name="type"></select>
+        <label for="task-title">Title</label>
+        <input id="task-title" name="title" maxlength="80" required />
+        <label for="task-description">Description <span class="optional">(optional)</span></label>
+        <textarea id="task-description" name="description" maxlength="1000"></textarea>
+        <div class="dialog-actions">
+          <button type="button" id="cancel-task" class="secondary">Cancel</button>
+          <button type="submit" class="primary">Create task</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="build-dialog" aria-labelledby="build-title">
       <div class="dialog-heading">
         <h2 id="build-title">Build mode</h2>

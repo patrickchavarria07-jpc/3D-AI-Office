@@ -2,7 +2,7 @@ const openingHour = 9;
 const periodMinutes = 180;
 const periods = ['morning', 'midday', 'afternoon'];
 const minutesPerSecond = 2;
-const dayMinutes = 720;
+export const dayMinutes = 720;
 export const officeDaySeconds = dayMinutes / minutesPerSecond;
 const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
 

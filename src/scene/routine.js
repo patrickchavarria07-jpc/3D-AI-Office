@@ -379,7 +379,10 @@ export function createRoutine(random = Math.random, memory = {}, { onVisit, dest
 
   function describe(agent, time) {
     if (agent.greeting) return describeSocial(agent, agent.greeting, time, true);
-    if (agent.phase === 'desk') return withRemark(agent, { label: 'At desk', pose: 'sitting' }, time);
+    if (agent.phase === 'desk') {
+      if (agent.status === 'Working') return { label: 'Working at desk', pose: 'sitting', gesture: 'typing' };
+      return withRemark(agent, { label: 'At desk', pose: 'sitting' }, time);
+    }
     const travelPose = agent.moved ? 'walking' : 'standing';
     if (agent.phase === 'returning') return { label: 'Returning to desk', pose: travelPose };
     if (agent.phase === 'outbound') {

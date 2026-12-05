@@ -237,7 +237,7 @@ export function createWorkstation(parent, agent, index, { group, accent, screenT
         ? THREE.MathUtils.smoothstep(deskCycle, 0.14, 0.48) *
           (1 - THREE.MathUtils.smoothstep(deskCycle, 2.8, working ? 4.3 : 3.65))
         : 0;
-      robot.rotation.x = typing * 0.10;
+      robot.rotation.x = typing * (gesture === 'typing' ? 0.13 : 0.10);
       robot.rotation.z = 0;
       robot.position.x = Math.sin(robot.rotation.y) * typing * 0.11;
       robot.position.z = Math.cos(robot.rotation.y) * typing * 0.11;

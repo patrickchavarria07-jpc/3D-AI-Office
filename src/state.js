@@ -1,4 +1,5 @@
 import { personalities, randomPersona } from './personalities.js';
+import { createTask, taskTypes } from './tasks.js';
 
 export const roles = {
   Coding: { icon: '</>', color: '#a5b4fc' },
@@ -13,7 +14,8 @@ export const statuses = {
   'Needs Review': { color: '#ffc579', css: 'review' },
 };
 
-const storageKey = '3d-ai-office.agents.v2';
+const storageKey = '3d-ai-office.agents.v3';
+const previousStorageKey = '3d-ai-office.agents.v2';
 const legacyStorageKey = '3d-ai-office.agents.v1';
 const defaultAgents = [
   { id: 'atlas', name: 'Atlas', role: 'Coding', task: 'Build the workspace API', status: 'Idle' },
@@ -40,13 +42,14 @@ function isStoredAgent(agent) {
 export function loadAgents() {
   try {
     const current = localStorage.getItem(storageKey);
-    const stored = JSON.parse(current ?? localStorage.getItem(legacyStorageKey));
+    const previous = localStorage.getItem(previousStorageKey);
+    const stored = JSON.parse(current ?? previous ?? localStorage.getItem(legacyStorageKey));
     if (Array.isArray(stored) && stored.length && stored.every(isStoredAgent) &&
       new Set(stored.map((agent) => agent.id)).size === stored.length) {
       if (current !== null) return stored;
-      const migrated = idleRoster(stored);
-      saveAgents(migrated);
-      return migrated;
+      return (previous !== null ? stored : idleRoster(stored)).map(({ task, ...agent }) => ({
+        ...agent, task: '', legacyTask: task,
+      }));
     }
   } catch {
     // Use the starter roster if storage is unavailable or contains invalid JSON.
@@ -62,15 +65,92 @@ export function saveAgents(agents) {
   }
 }
 
-export function createAgent({ name, role, task, persona }) {
+export function createAgent({ name, role, persona }) {
   // The static simulation also runs on HTTP origins without randomUUID().
   const id = globalThis.crypto.randomUUID?.() ??
     Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), (byte) =>
       byte.toString(16).padStart(2, '0')).join('');
   return {
-    id, name: name.trim(), role, task: task.trim(),
+    id, name: name.trim(), role, task: '',
     persona: Object.hasOwn(personalities, persona) ? persona : randomPersona(),
     status: 'Idle',
   };
+}
+
+export function addTask(tasks, values) {
+  const task = createTask(values);
+  tasks.push(task);
+  return task;
+}
+
+export function getTask(tasks, id) {
+  return tasks.find((task) => task.id === id);
+}
+
+export function updateTask(tasks, id, changes) {
+  const task = getTask(tasks, id);
+  if (task) Object.assign(task, changes, { updatedAt: new Date().toISOString() });
+  return task;
+}
+
+export function deleteTask(tasks, agents, id) {
+  const index = tasks.findIndex((task) => task.id === id);
+  if (index < 0) return;
+  for (const agent of agents.filter((agent) => agent.task === id)) {
+    if (agentHasActiveTask(agent, tasks)) agent.status = 'Idle';
+    agent.task = '';
+  }
+  tasks.splice(index, 1);
+  for (const task of tasks.filter((task) => task.parentId === id)) {
+    updateTask(tasks, task.id, { parentId: null });
+  }
+}
+
+export function agentHasActiveTask(agent, tasks) {
+  const task = getTask(tasks, agent.task);
+  return task?.status === 'in_progress' || task?.status === 'needs_review';
+}
+
+export function canAssignTask(task, agent, tasks) {
+  return task?.status === 'queued' && agent?.role === taskTypes[task.type].role &&
+    (!task.assigneeId || task.assigneeId === agent.id) && !agentHasActiveTask(agent, tasks) &&
+    agent.status === 'Idle';
+}
+
+export function assignTask(taskId, agentId, tasks, agents) {
+  const task = getTask(tasks, taskId);
+  const agent = agents.find(({ id }) => id === agentId);
+  if (!canAssignTask(task, agent, tasks)) return false;
+  updateTask(tasks, taskId, { status: 'in_progress', assigneeId: agentId, progress: 0 });
+  agent.task = taskId;
+  agent.status = 'Working';
+  return true;
+}
+
+const minutesPerTask = 60;
+
+export function advanceTask(task, elapsedMinutes, agents) {
+  if (task.status !== 'in_progress' || elapsedMinutes <= 0) return false;
+  const workedMinutes = Math.round(task.progress * minutesPerTask / 100) + elapsedMinutes;
+  task.progress = Math.min(100, workedMinutes * 100 / minutesPerTask);
+  task.updatedAt = new Date().toISOString();
+  if (task.progress < 100) return false;
+  task.status = 'needs_review';
+  const agent = agents.find((agent) => agent.id === task.assigneeId && agent.task === task.id);
+  if (agent) agent.status = 'Needs Review';
+  return true;
+}
+
+export function reviewTask(taskId, approved, tasks, agents) {
+  const task = getTask(tasks, taskId);
+  if (task?.status !== 'needs_review') return false;
+  const agent = agents.find((agent) => agent.id === task.assigneeId && agent.task === taskId);
+  if (agent) {
+    agent.status = 'Idle';
+    if (!approved) agent.task = '';
+  }
+  updateTask(tasks, taskId, approved ? { status: 'done' } :
+    { status: 'queued', assigneeId: null, progress: 0 });
+  return true;
 }
 
