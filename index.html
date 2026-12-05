@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#101215" />
+    <title>AI Studio</title>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">◈</span>AI Studio</div>
+      <span class="topbar-divider"></span>
+      <span class="topbar-label">Workspace</span>
+      <div class="local-label"><span></span> Local workspace</div>
+    </header>
+    <main>
+      <section class="page-heading">
+        <div>
+          <h1>Office overview</h1>
+          <p>Watch your agents explore the office, chat, and take breaks.</p>
+        </div>
+        <div class="page-actions">
+          <button class="secondary" id="toggle-lighting" type="button" aria-label="Realistic lighting" aria-pressed="false">Lighting: Classic</button>
+          <button class="secondary" id="open-build" type="button">Build mode</button>
+          <button class="secondary" id="open-gemini" type="button">Gemini settings</button>
+          <button class="primary" id="open-add" type="button">+ Add agent</button>
+        </div>
+      </section>
+      <div class="workspace">
+        <section class="viewport panel" aria-label="Interactive 3D office">
+          <div id="scene"></div>
+          <div class="viewport-header">
+            <div class="view-label"><span aria-hidden="true">◇</span> Office floor</div>
+            <div class="view-actions">
+              <div class="view-count" id="view-count"></div>
+              <button class="wall-toggle" id="toggle-walls" type="button" aria-pressed="false">Walls</button>
+            </div>
+          </div>
+          <nav class="presets" aria-label="Camera presets">
+            <button type="button" data-view="overview" aria-pressed="true">Overview</button>
+            <button type="button" data-view="workroom" aria-pressed="false">Workroom</button>
+            <button type="button" data-view="desk-1" aria-pressed="false">Desk 1</button>
+            <button type="button" data-view="desk-2" aria-pressed="false">Desk 2</button>
+            <button type="button" data-view="meeting" aria-pressed="false">Meeting room</button>
+            <button type="button" data-view="hallway" aria-pressed="false">Hallway</button>
+            <button type="button" data-view="break" aria-pressed="false">Break room</button>
+            <button type="button" data-view="show" aria-pressed="false">Show &amp; Tell</button>
+          </nav>
+          <div class="view-footer">
+            <time id="office-clock" class="office-clock" hidden></time>
+            <span class="desktop-hint">Drag to orbit <b>·</b> Right-drag to pan <b>·</b> Scroll to zoom</span>
+            <span class="touch-hint">Drag to orbit <b>·</b> Two fingers to pan or zoom</span>
+          </div>
+        </section>
+        <aside class="roster panel" aria-labelledby="roster-title">
+          <div class="roster-heading">
+            <div>
+              <h2 id="roster-title">Agents</h2>
+              <p>Select an agent to follow them.</p>
+            </div>
+            <span id="roster-count" class="count-pill"></span>
+          </div>
+          <div class="agent-list" id="agent-list"></div>
+          <div class="roster-footer" id="status-summary" aria-live="polite"></div>
+        </aside>
+      </div>
+    </main>
+    <dialog id="build-dialog" aria-labelledby="build-title">
+      <div class="dialog-heading">
+        <h2 id="build-title">Build mode</h2>
+        <button type="button" id="close-build" class="close-button" aria-label="Cancel layout changes">×</button>
+      </div>
+      <div class="build-toolbar">
+        <label>Area <select id="build-area"><option value="break">Break room</option><option value="hall">Hallway frames</option></select></label>
+        <label>Object <select id="build-object"></select></label>
+        <button class="secondary" type="button" id="build-rotate">Rotate 90°</button>
+      </div>
+      <p class="dialog-note" id="build-hint">Drag an object to move it. You can also select it and use the arrow keys on the map.</p>
+      <canvas id="build-map" width="1000" height="505" tabindex="0" aria-label="Furniture placement map" aria-describedby="build-hint"></canvas>
+      <p class="dialog-note build-status" id="build-status" role="status"></p>
+      <div class="dialog-actions build-actions">
+        <button class="secondary" type="button" id="build-reset">Reset layout</button>
+        <button class="secondary" type="button" id="build-undo">Undo</button>
+        <button class="primary" type="button" id="build-save">Apply layout</button>
+      </div>
+    </dialog>
+    <dialog id="add-dialog" aria-labelledby="add-title">
+      <form id="add-form">
+        <div class="dialog-heading">
+          <h2 id="add-title">Add agent</h2>
+          <button type="button" id="close-add" class="close-button" aria-label="Close">×</button>
+        </div>
+        <label for="agent-name">Name</label>
+        <input id="agent-name" name="name" maxlength="32" required placeholder="e.g. Nova" />
+        <label for="agent-role">Role</label>
+        <select id="agent-role" name="role"></select>
+        <label for="agent-persona">Personality</label>
+        <select id="agent-persona" name="persona"></select>
+        <label for="agent-task">Task <span class="optional">(optional)</span></label>
+        <input id="agent-task" name="task" maxlength="80" placeholder="e.g. Review onboarding flow" />
+        <div class="dialog-actions">
+          <button type="button" id="cancel-add" class="secondary">Cancel</button>
+          <button type="submit" class="primary">Add agent</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="gemini-dialog" aria-labelledby="gemini-title">
+      <form id="gemini-form">
+        <div class="dialog-heading">
+          <h2 id="gemini-title">Gemini settings</h2>
+          <button type="button" id="close-gemini" class="close-button" aria-label="Close">×</button>
+        </div>
+        <p class="dialog-note">Gemini 3.5 Flash-Lite replies when you send a message in agent chat. Break-room chatter runs locally.</p>
+        <p class="dialog-note" id="gemini-status" role="status"></p>
+        <label for="gemini-key">Google AI Studio API key</label>
+        <input id="gemini-key" type="password" autocomplete="off" maxlength="256" spellcheck="false" required autofocus />
+        <p class="dialog-note">A key entered here is kept in the local server’s memory until it restarts.</p>
+        <div class="dialog-actions">
+          <button type="button" id="clear-gemini" class="secondary" disabled>Clear key</button>
+          <button type="submit" class="primary">Save key</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="chat-dialog" aria-labelledby="chat-title">
+      <form id="chat-form">
+        <div class="dialog-heading">
+          <h2 id="chat-title"></h2>
+          <button type="button" id="close-chat" class="close-button" aria-label="Close">×</button>
+        </div>
+        <p class="dialog-note" id="chat-personality"></p>
+        <p class="dialog-note" id="chat-background"></p>
+        <div id="chat-messages" class="chat-messages" role="log" aria-label="Conversation"></div>
+        <p class="dialog-note" id="chat-status" role="status"></p>
+        <label for="chat-message">Message</label>
+        <textarea id="chat-message" maxlength="1800" rows="2" required autofocus></textarea>
+        <div class="dialog-actions">
+          <button type="submit" class="primary" id="send-chat">Send message</button>
+        </div>
+      </form>
+    </dialog>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
