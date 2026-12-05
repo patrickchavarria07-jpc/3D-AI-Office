@@ -1,5 +1,5 @@
 import { personalities, randomPersona } from './personalities.js';
-import { createTask, taskTypes } from './tasks.js';
+import { createTask, taskRole } from './tasks.js';
 
 export const roles = {
   Coding: { icon: '</>', color: '#a5b4fc' },
@@ -106,13 +106,19 @@ export function deleteTask(tasks, agents, id) {
   }
 }
 
+export function canRemoveTask(task, tasks) {
+  return (task.type === 'custom' || ['done', 'failed'].includes(task.status)) &&
+    !tasks.some((child) => child.parentId === task.id && child.artifacts.kind === 'shorts-video' &&
+      ['queued', 'in_progress', 'failed'].includes(child.status));
+}
+
 export function agentHasActiveTask(agent, tasks) {
   const task = getTask(tasks, agent.task);
   return task?.status === 'in_progress' || task?.status === 'needs_review';
 }
 
 export function canAssignTask(task, agent, tasks) {
-  return task?.status === 'queued' && agent?.role === taskTypes[task.type].role &&
+  return task?.status === 'queued' && agent && agent.role === taskRole(task) &&
     (!task.assigneeId || task.assigneeId === agent.id) && !agentHasActiveTask(agent, tasks) &&
     agent.status === 'Idle';
 }

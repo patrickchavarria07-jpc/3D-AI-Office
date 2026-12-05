@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addTask, advanceTask, assignTask, reviewTask } from '../src/state.js';
-import { loadTasks, saveTasks } from '../src/tasks.js';
+import { addTask, advanceTask, assignTask, canRemoveTask, deleteTask, reviewTask } from '../src/state.js';
+import { loadTaskPresets, loadTasks, saveTaskPresets, saveTasks } from '../src/tasks.js';
 
 test('task progress survives reload and both review actions release the assignee', (t) => {
   const storage = new Map();
@@ -47,4 +47,19 @@ test('task progress survives reload and both review actions release the assignee
   assert.equal(restored[0].status, 'done');
   assert.equal(agents[0].status, 'Idle');
   assert.equal(agents[0].task, id);
+
+  const custom = addTask(restored, { type: 'custom', title: 'Check test notes', description: 'Summarize the test results.', role: 'Testing' });
+  assert.equal(assignTask(custom.id, 'iris', restored, agents), false);
+  assert.equal(assignTask(custom.id, 'vector', restored, agents), true);
+  saveTasks(restored);
+  assert.deepEqual(loadTasks().find((task) => task.id === custom.id), custom);
+  const presets = loadTaskPresets(restored);
+  assert.deepEqual(presets.map(({ id }) => id), [custom.id]);
+  assert.ok(canRemoveTask(custom, restored));
+  deleteTask(restored, agents, custom.id);
+  assert.equal(agents[1].status, 'Idle');
+  assert.equal(agents[1].task, '');
+  assert.deepEqual(loadTaskPresets(restored), presets);
+  saveTaskPresets([]);
+  assert.deepEqual(loadTaskPresets([custom]), []);
 });

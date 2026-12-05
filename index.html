@@ -77,13 +77,41 @@
         <h2 id="new-task-title">New task</h2>
         <label for="task-type">Type</label>
         <select id="task-type" name="type"></select>
+        <label for="task-role">Bot role</label>
+        <select id="task-role" name="role" required></select>
         <label for="task-title">Title</label>
         <input id="task-title" name="title" maxlength="80" required />
-        <label for="task-description">Description <span class="optional">(optional)</span></label>
-        <textarea id="task-description" name="description" maxlength="1000"></textarea>
+        <label for="task-description">Prompt</label>
+        <textarea id="task-description" name="description" maxlength="2000" required></textarea>
+        <label for="task-focus" id="task-focus-label" hidden>Weekly focus (optional)</label>
+        <input id="task-focus" name="focus" maxlength="160" placeholder="e.g. Ancient inventions" hidden />
+        <p id="custom-task-note" class="dialog-note">Custom tasks save your prompt and simulate work in the office.</p>
         <div class="dialog-actions">
+          <button type="button" id="remove-task-preset" class="secondary" hidden>Remove preset</button>
           <button type="button" id="cancel-task" class="secondary">Cancel</button>
           <button type="submit" class="primary">Create task</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="video-dialog" aria-labelledby="video-dialog-title">
+      <form id="video-form">
+        <h2 id="video-dialog-title">Make video</h2>
+        <p id="video-brief-title" class="dialog-note"></p>
+        <label for="video-role">Bot role</label>
+        <input id="video-role" value="Design" readonly />
+        <label for="video-voice">Narration</label>
+        <select id="video-voice" name="voice">
+          <option value="energetic">Energetic Shorts narrator (Gemini)</option>
+          <option value="local">Local English text-to-speech</option>
+          <option value="none">Captions only</option>
+        </select>
+        <label for="video-music">Background music (optional)</label>
+        <input id="video-music" name="music" type="file" accept=".mp3,.wav,.m4a,.aac,.ogg,.flac,audio/*" />
+        <label id="video-reuse-label" hidden><input name="reuse" type="checkbox" /> Reuse <span id="video-reuse-name"></span></label>
+        <p class="dialog-note" id="video-form-status" role="status"></p>
+        <div class="dialog-actions">
+          <button type="button" id="cancel-video" class="secondary">Cancel</button>
+          <button type="submit" class="primary">Render video</button>
         </div>
       </form>
     </dialog>

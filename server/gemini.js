@@ -1,5 +1,6 @@
 import { backgroundFor, personalityFor, studioLore } from '../src/personalities.js';
 import { roles } from '../src/state.js';
+import { runHistoryResearch } from './history-research.js';
 
 const model = 'gemini-3.5-flash-lite';
 const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
@@ -7,6 +8,7 @@ const localHost = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i;
 const localAddress = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const settingsPath = '/api/gemini/settings';
 const chatPath = '/api/gemini/chat';
+const researchPath = '/api/gemini/history-research';
 // Allow one new message and eight history turns even with JSON-escaped text.
 const maxBodyBytes = 128 * 1024;
 
@@ -37,9 +39,9 @@ export function createGeminiMiddleware(initialKey = '', request = fetch) {
   let apiKey = initialKey.trim();
   let pending = false;
 
-  return async (req, res, next) => {
+  const middleware = async (req, res, next) => {
     const path = req.url?.split('?')[0];
-    if (path !== settingsPath && path !== chatPath) return next();
+    if (path !== settingsPath && path !== chatPath && path !== researchPath) return next();
     const { host, origin } = req.headers;
     if (!localHost.test(host ?? '') || !localAddress.has(req.socket.remoteAddress) ||
       (req.method !== 'GET' && origin !== `http${req.socket.encrypted ? 's' : ''}://${host}`)) {
@@ -78,6 +80,20 @@ export function createGeminiMiddleware(initialKey = '', request = fetch) {
     }
 
     if (!apiKey) return send(res, 409, { error: 'Add your API key in Gemini settings first.' });
+    if (path === researchPath) {
+      const controller = new AbortController();
+      res.once('close', () => controller.abort());
+      try {
+        const researchRequest = (url, options) => request(url, {
+          ...options, signal: AbortSignal.any([controller.signal, options.signal]),
+        });
+        const { status, ...result } = await runHistoryResearch({ body, apiKey, endpoint, request: researchRequest });
+        if (!controller.signal.aborted) return send(res, status, result);
+      } catch {
+        if (!controller.signal.aborted) return send(res, 502, { error: 'Research could not finish. Check your connection and retry.' });
+      }
+      return;
+    }
     if (pending) return send(res, 429, { error: 'A reply is in progress. Try again in a moment.' });
     const message = asString(body.message, 1800);
     const name = asString(body.agent?.name, 32);
@@ -131,4 +147,6 @@ export function createGeminiMiddleware(initialKey = '', request = fetch) {
       pending = false;
     }
   };
+  middleware.getApiKey = () => apiKey;
+  return middleware;
 }

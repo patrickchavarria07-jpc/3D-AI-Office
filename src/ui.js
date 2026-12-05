@@ -1,7 +1,8 @@
-import { agentHasActiveTask, canAssignTask, getTask, roles, statuses } from './state.js';
-import { taskStatuses, taskTypes } from './tasks.js';
+import { agentHasActiveTask, canAssignTask, canRemoveTask, getTask, roles, statuses } from './state.js';
+import { loadTaskPresets, saveTaskPresets, taskRole, taskStatuses } from './tasks.js';
 import { personalities, personalityFor } from './personalities.js';
 import { deskCapacity } from './layout.js';
+import { countShortsImages, historyPrompt, isHistoryTask, isVideoTask, minimumShortsImages, publicLink } from './history-shorts.js';
 
 const list = document.querySelector('#agent-list');
 const cards = new Map();
@@ -31,7 +32,7 @@ function taskChip(task, includeTitle = false) {
   return chip;
 }
 
-export function createUI({ selectAgent, setStatus, addAgent, editAgent, removeAgent, setPreset, openChat, addTask, startTask, reviewTask }) {
+export function createUI({ tasks, selectAgent, setStatus, addAgent, editAgent, removeAgent, setPreset, openChat, addTask, startTask, reviewTask, makeVideo, findMoreImages, removeTask }) {
   let editingId;
   const formTitle = dialog.querySelector('h2');
   const addTitle = formTitle.textContent;
@@ -41,15 +42,64 @@ export function createUI({ selectAgent, setStatus, addAgent, editAgent, removeAg
   const taskList = document.querySelector('#task-list');
   const taskDialog = document.querySelector('#task-dialog');
   const taskForm = document.querySelector('#task-form');
+  const focusLabel = document.querySelector('#task-focus-label');
+  const customTaskNote = document.querySelector('#custom-task-note');
+  const removePresetButton = document.querySelector('#remove-task-preset');
+  const savedPresets = loadTaskPresets(tasks);
   const progressLabels = new Map();
-  taskForm.elements.type.append(...Object.entries(taskTypes).map(([type, { role }]) => {
-    const entry = option(type);
-    entry.textContent = `${type} · ${role}`;
-    return entry;
-  }));
-  document.querySelector('#open-task').addEventListener('click', () => taskDialog.showModal());
+  const openVideo = createVideoDialog(makeVideo);
+  const custom = option('custom');
+  custom.textContent = 'Custom';
+  const historyPreset = option('history');
+  historyPreset.textContent = 'Weekly History Shorts';
+  function renderTaskTypes() {
+    const saved = savedPresets.map((preset) => {
+      const entry = option(`saved-${preset.id}`);
+      entry.textContent = preset.title;
+      return entry;
+    });
+    taskForm.elements.type.replaceChildren(custom, historyPreset, ...saved);
+  }
+  renderTaskTypes();
+  taskForm.elements.role.append(...Object.keys(roles).map(option));
+  function selectedTaskPreset() {
+    return savedPresets.find(({ id }) => taskForm.elements.type.value === `saved-${id}`);
+  }
+  function updateTaskForm() {
+    const history = taskForm.elements.type.value === 'history';
+    taskForm.elements.focus.hidden = focusLabel.hidden = !history;
+    customTaskNote.hidden = history;
+    removePresetButton.hidden = !selectedTaskPreset();
+    taskForm.elements.role.disabled = history;
+    if (history) taskForm.elements.role.value = 'Research';
+  }
+  taskForm.elements.type.addEventListener('change', () => {
+    const history = taskForm.elements.type.value === 'history';
+    const preset = selectedTaskPreset();
+    taskForm.elements.title.setCustomValidity('');
+    taskForm.elements.description.setCustomValidity('');
+    taskForm.elements.title.value = history ? 'Weekly History Shorts' : preset?.title ?? '';
+    taskForm.elements.description.value = history ? historyPrompt : preset?.description ?? '';
+    if (preset) taskForm.elements.role.value = preset.role;
+    updateTaskForm();
+  });
+  removePresetButton.addEventListener('click', () => {
+    const preset = selectedTaskPreset();
+    if (!preset || !window.confirm(`Remove “${preset.title}” from saved task presets?`)) return;
+    savedPresets.splice(savedPresets.indexOf(preset), 1);
+    saveTaskPresets(savedPresets);
+    renderTaskTypes();
+    taskForm.reset();
+    updateTaskForm();
+    taskForm.elements.type.focus();
+  });
+  document.querySelector('#open-task').addEventListener('click', () => {
+    updateTaskForm();
+    taskDialog.showModal();
+  });
   document.querySelector('#cancel-task').addEventListener('click', () => taskDialog.close());
   taskForm.elements.title.addEventListener('input', () => taskForm.elements.title.setCustomValidity(''));
+  taskForm.elements.description.addEventListener('input', () => taskForm.elements.description.setCustomValidity(''));
   taskForm.addEventListener('submit', (event) => {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(taskForm));
@@ -58,7 +108,24 @@ export function createUI({ selectAgent, setStatus, addAgent, editAgent, removeAg
       taskForm.reportValidity();
       return;
     }
-    addTask(values);
+    if (!values.description.trim()) {
+      taskForm.elements.description.setCustomValidity('Enter a task prompt.');
+      taskForm.reportValidity();
+      return;
+    }
+    if (values.type === 'history') {
+      if (values.focus.trim()) values.description = `${values.description.trim().slice(0, 1810)}\n\nWeekly focus: ${values.focus.trim()}`;
+    }
+    const savePreset = values.type === 'custom';
+    if (selectedTaskPreset()) values.type = 'custom';
+    const task = addTask(values);
+    if (task && savePreset && !savedPresets.some((preset) =>
+      preset.title === task.title && preset.description === task.description && preset.role === task.role)) {
+      const { id, title, description, role } = task;
+      savedPresets.push({ id, title, description, role });
+      saveTaskPresets(savedPresets);
+      renderTaskTypes();
+    }
     taskForm.reset();
     taskDialog.close();
   });
@@ -161,6 +228,62 @@ export function createUI({ selectAgent, setStatus, addAgent, editAgent, removeAg
     return button;
   }
 
+  function linkList(items) {
+    const list = node('ul', 'brief-links');
+    for (const item of items) {
+      const url = publicLink(item.url);
+      if (!url) continue;
+      const link = node('a', '', item.title);
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      const entry = node('li', '');
+      entry.append(link);
+      if (item.license) entry.append(` · ${item.license} · ${item.credit}`);
+      list.append(entry);
+    }
+    return list;
+  }
+
+  function showBrief(artifacts) {
+    const { brief } = artifacts;
+    const details = node('details', 'history-brief');
+    const shots = node('ol', '');
+    shots.append(...brief.shots.map((shot) => node('li', '', shot)));
+    details.append(node('summary', '', 'View video brief'),
+      node('h4', '', 'Hook'), node('p', '', brief.hook),
+      node('h4', '', 'Narration'), node('p', '', brief.script),
+      node('h4', '', 'Shot list'), shots,
+      node('h4', '', 'Historical sources'), linkList(brief.sources),
+      node('h4', '', 'Visuals and credits'), linkList(brief.visuals));
+    if (brief.uncertainty) details.append(node('h4', '', 'Historical uncertainty'), node('p', '', brief.uncertainty));
+    return details;
+  }
+
+  function revisionForm(task) {
+    const form = node('form', 'brief-revision');
+    form.hidden = true;
+    const label = node('label', '', 'What should the researcher change?');
+    const feedback = node('textarea', '');
+    feedback.required = true;
+    feedback.maxLength = 1000;
+    feedback.addEventListener('input', () => feedback.setCustomValidity(''));
+    const submit = node('button', 'chat-button', 'Send feedback');
+    submit.type = 'submit';
+    label.append(feedback);
+    form.append(label, submit);
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (!feedback.value.trim()) {
+        feedback.setCustomValidity('Enter revision notes.');
+        feedback.reportValidity();
+        return;
+      }
+      reviewTask(task.id, false, feedback.value);
+    });
+    return { form, feedback };
+  }
+
   return {
     updateTaskProgress,
     renderTasks(tasks, agents) {
@@ -169,20 +292,53 @@ export function createUI({ selectAgent, setStatus, addAgent, editAgent, removeAg
         const row = node('li', 'task-row');
         const assignee = agents.find((agent) => agent.id === task.assigneeId);
         row.append(node('strong', '', task.title), taskChip(task),
-          node('span', 'task-meta', `${task.type} · ${assignee?.name ?? (task.assigneeId ? 'Removed agent' : 'Unassigned')}`));
-        if (task.description) row.append(node('p', 'task-description', task.description));
+          node('span', 'task-meta', `${taskRole(task)} · ${assignee?.name ?? (task.assigneeId ? 'Removed agent' : 'Unassigned')}`));
+        if (task.artifacts.brief) row.append(showBrief(task.artifacts));
+        else if (task.description) row.append(node('p', 'task-description', task.description));
+        if (task.artifacts.video) row.append(showVideo(task.artifacts.video));
+        if (task.artifacts.error) row.append(node('p', 'task-description', task.artifacts.error));
+        if (canRemoveTask(task, tasks)) {
+          const remove = taskButton('Remove', () => {
+            if (window.confirm(`Remove “${task.title}” from the task list?`)) removeTask(task.id);
+          });
+          remove.setAttribute('aria-label', `Remove task ${task.title}`);
+          row.append(remove);
+        }
+        if (task.artifacts.kind === 'history-brief' && task.status === 'done') {
+          const childBusy = tasks.some((child) => child.parentId === task.id && isVideoTask(child) &&
+            ['queued', 'in_progress'].includes(child.status));
+          const video = taskButton('Make video', () => openVideo(task));
+          video.disabled = childBusy;
+          row.append(video);
+          if (countShortsImages(task.artifacts.brief.visuals) < minimumShortsImages) {
+            const moreImages = taskButton('Find more images', () => findMoreImages(task.id));
+            moreImages.disabled = childBusy;
+            row.append(moreImages);
+          }
+        }
         if (task.status === 'in_progress') {
-          const label = node('span', 'task-progress');
-          progressLabels.set(task.id, label);
+          const history = isHistoryTask(task);
+          const video = isVideoTask(task);
+          const label = node('span', 'task-progress', history ? 'Checking sources and drafting…' : video ? 'Rendering locally…' : '');
+          if (!history && !video) progressLabels.set(task.id, label);
           row.append(label);
         }
-        if (task.status === 'queued') {
-          const start = taskButton('Start', () => startTask(task.id));
-          start.disabled = !agents.some((agent) => canAssignTask(task, agent, tasks));
+        if (task.status === 'queued' || (task.status === 'failed' && (isHistoryTask(task) || isVideoTask(task)))) {
+          const start = taskButton(task.status === 'failed' ? 'Retry' : 'Start', () => startTask(task.id));
+          start.disabled = !agents.some((agent) => canAssignTask({ ...task, status: 'queued' }, agent, tasks)) ||
+            (isVideoTask(task) && tasks.some((other) => isVideoTask(other) && other.status === 'in_progress'));
           row.append(start);
         } else if (task.status === 'needs_review') {
-          row.append(taskButton('Approve', () => reviewTask(task.id, true)),
-            taskButton('Request changes', () => reviewTask(task.id, false)));
+          row.append(taskButton('Approve', () => reviewTask(task.id, true)));
+          if (task.artifacts.kind === 'history-brief') {
+            const { form, feedback } = revisionForm(task);
+            row.append(taskButton('Request changes', () => {
+              form.hidden = false;
+              feedback.focus();
+            }), form);
+          } else {
+            row.append(taskButton('Request changes', () => reviewTask(task.id, false)));
+          }
         }
         return row;
       }));
@@ -239,5 +395,102 @@ export function createUI({ selectAgent, setStatus, addAgent, editAgent, removeAg
       }));
       presets.forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.view === view)));
     },
+  };
+}
+
+function showVideo({ mediaId, duration, credits }) {
+  const details = node('details', 'history-brief video-preview');
+  details.append(node('summary', '', `Preview video · ${Math.round(duration)} sec`));
+  const video = node('video', '');
+  video.controls = true;
+  video.playsInline = true;
+  video.preload = 'none';
+  video.src = `/api/shorts/video/${encodeURIComponent(mediaId)}`;
+  const download = node('a', '', 'Download MP4');
+  download.href = video.getAttribute('src');
+  download.download = 'history-short.mp4';
+  details.append(video, download, node('h4', '', 'Image credits'));
+  const list = node('ul', 'brief-links');
+  for (const { title, url, credit, license } of credits) {
+    const item = node('li', '', `${title} · ${credit} · ${license}`);
+    const safe = publicLink(url);
+    if (safe) {
+      const link = node('a', '', 'Source');
+      link.href = safe;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      item.append(' · ', link);
+    }
+    list.append(item);
+  }
+  details.append(list);
+  return details;
+}
+
+function createVideoDialog(makeVideo) {
+  const dialog = document.querySelector('#video-dialog');
+  const form = document.querySelector('#video-form');
+  const title = document.querySelector('#video-brief-title');
+  const status = document.querySelector('#video-form-status');
+  const submit = form.querySelector('[type="submit"]');
+  const cancel = document.querySelector('#cancel-video');
+  const reuseLabel = document.querySelector('#video-reuse-label');
+  const reuseName = document.querySelector('#video-reuse-name');
+  const musicKey = '3d-ai-office.shorts-music.v1';
+  let briefId;
+  let music;
+  try {
+    music = JSON.parse(localStorage.getItem(musicKey));
+  } catch {
+    // The file can still be selected for each video.
+  }
+  cancel.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('cancel', (event) => {
+    if (submit.disabled) event.preventDefault();
+  });
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const file = form.elements.music.files[0];
+    if (file?.size > 24 * 1024 * 1024) {
+      status.textContent = 'Choose a background music file under 24 MB.';
+      return;
+    }
+    submit.disabled = cancel.disabled = true;
+    let musicId = form.elements.reuse.checked ? music?.id : undefined;
+    try {
+      if (file) {
+        status.textContent = 'Saving background music locally…';
+        const response = await fetch('/api/shorts/music', {
+          method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error);
+        musicId = result.musicId;
+        music = { id: musicId, name: file.name };
+        try {
+          localStorage.setItem(musicKey, JSON.stringify(music));
+        } catch {
+          // The track can still be reused during this session.
+        }
+      }
+      const voice = form.elements.voice.value;
+      makeVideo(briefId, { narration: voice === 'energetic' ? voice : voice === 'local', musicId });
+      dialog.close();
+    } catch (error) {
+      status.textContent = error instanceof SyntaxError
+        ? 'Restart the local Vite server before uploading music.' : error.message;
+    } finally {
+      submit.disabled = cancel.disabled = false;
+    }
+  });
+  return (task) => {
+    briefId = task.id;
+    form.reset();
+    title.textContent = task.title;
+    status.textContent = '';
+    reuseLabel.hidden = !music?.id;
+    reuseName.textContent = music?.name ?? '';
+    form.elements.reuse.checked = Boolean(music?.id);
+    dialog.showModal();
   };
 }

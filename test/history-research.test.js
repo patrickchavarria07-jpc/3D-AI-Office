@@ -1,0 +1,119 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { runHistoryResearch } from '../server/history-research.js';
+
+const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/mock:generateContent';
+const ideas = ['Roman concrete', 'Antikythera mechanism', 'The Loch Ness hoax'].map((topic) => ({
+  topic, query: topic, visualQuery: topic,
+}));
+const draft = {
+  title: 'A historical curiosity', hook: 'Here is the surprising part.', script: 'A test narration.',
+  shots: ['Show the artifact', 'Show a different view'], sourceIndexes: [0, 1], visualIndexes: [0, 1],
+};
+
+function fixture(options = {}) {
+  const requests = [];
+  const request = async (url, init) => {
+    const address = new URL(url);
+    if (url === endpoint) {
+      const payload = JSON.parse(init.body);
+      const input = JSON.parse(payload.contents[0].parts[0].text);
+      requests.push(input);
+      const output = input.sources ? { ...draft, ...options.draft } : ideas;
+      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(output) }] } }] });
+    }
+    assert.equal(init.headers['x-goog-api-key'], undefined);
+    if (address.hostname === 'en.wikipedia.org') return Response.json({
+      query: { pages: [{ title: 'Overview', fullurl: 'https://en.wikipedia.org/wiki/Example', extract: 'Overview evidence.' }] },
+    });
+    if (address.hostname === 'api.crossref.org') return Response.json({
+      message: { items: [{ title: ['Research paper'], URL: 'https://doi.org/10.0000/example', abstract: '<p>Research evidence.</p>' }] },
+    });
+    assert.equal(address.hostname, 'commons.wikimedia.org');
+    if (options.useImageFallback && address.searchParams.get('gsrsearch').includes('filetype:bitmap')) {
+      return Response.json({ query: { pages: [] } });
+    }
+    return Response.json({ query: { pages: ['Artifact', 'Excavation'].map((name) => ({
+      title: `File:${name}.jpg`,
+      imageinfo: [{
+        mime: 'image/jpeg', descriptionurl: `https://commons.wikimedia.org/wiki/File:${name}.jpg`,
+        extmetadata: {
+          LicenseShortName: { value: options.license ?? 'CC BY 4.0' }, Artist: { value: '<b>Jane Doe</b>' },
+        },
+      }],
+    })) } });
+  };
+  return { requests, request };
+}
+
+test('weekly research skips archived topics and saves only source and visual records returned by the APIs', async () => {
+  const { request, requests } = fixture({ draft: { sources: [{ url: 'https://invented.example' }] } });
+  const result = await runHistoryResearch({
+    body: { prompt: 'Historical fun facts', topics: ['roman concrete'] }, apiKey: 'test-key', endpoint, request,
+  });
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.briefs.map(({ topic }) => topic), ['Antikythera mechanism', 'The Loch Ness hoax']);
+  assert.equal(result.briefs[0].sources[1].url, 'https://doi.org/10.0000/example');
+  assert.equal(result.briefs[0].visuals[0].credit, 'Jane Doe');
+  assert.equal(result.briefs[0].visuals.length, 2);
+  assert.equal(result.briefs[0].script, 'Did you know? A test narration.');
+  assert.equal(result.briefs[0].hook, 'Did you know? Here is the surprising part.');
+  assert.equal(requests[1].sources[1].excerpt, 'Research evidence.');
+});
+
+test('a revision returns one brief and sends the original brief and editorial feedback to Gemini', async () => {
+  const { request, requests } = fixture();
+  const original = await runHistoryResearch({ body: { prompt: 'History' }, apiKey: 'test-key', endpoint, request });
+  const previous = { ...original.briefs[0], visuals: original.briefs[0].visuals.slice(0, 1) };
+  requests.length = 0;
+  const feedback = 'Make the opening more specific.';
+  const revised = await runHistoryResearch({ body: { prompt: 'History', previous, feedback }, apiKey: 'test-key', endpoint, request });
+  assert.equal(revised.status, 200);
+  assert.equal(revised.briefs.length, 1);
+  assert.equal(requests[1].previous.topic, previous.topic);
+  assert.equal(requests[1].feedback, feedback);
+});
+
+test('expanding a legacy brief keeps its story and adds two usable images', async () => {
+  const { request } = fixture();
+  const original = await runHistoryResearch({ body: { prompt: 'History' }, apiKey: 'test-key', endpoint, request });
+  const previous = { ...original.briefs[1], title: 'My approved title', visuals: original.briefs[1].visuals.slice(0, 1) };
+  const revised = await runHistoryResearch({
+    body: { prompt: 'History', previous, feedback: 'Find more images', addImages: true },
+    apiKey: 'test-key', endpoint, request,
+  });
+  assert.equal(revised.status, 200);
+  assert.equal(revised.briefs[0].topic, previous.topic);
+  assert.equal(revised.briefs[0].title, previous.title);
+  assert.equal(revised.briefs[0].script, previous.script);
+  assert.equal(revised.briefs[0].visuals.length, 2);
+});
+
+test('a draft cannot count the same image twice', async () => {
+  const { request } = fixture({ draft: { visualIndexes: [0, 0] } });
+  const result = await runHistoryResearch({ body: { prompt: 'History' }, apiKey: 'test-key', endpoint, request });
+  assert.equal(result.status, 502);
+  assert.match(result.error, /at least two distinct licensed images/);
+});
+
+test('research falls back to article-title image search and resumes a partially verified batch', async () => {
+  const { request } = fixture({ useImageFallback: true });
+  const first = await runHistoryResearch({
+    body: { prompt: 'History', topics: ['Roman concrete', 'Antikythera mechanism'] }, apiKey: 'test-key', endpoint, request,
+  });
+  assert.equal(first.status, 502);
+  assert.equal(first.pending.length, 1);
+  const second = await runHistoryResearch({
+    body: { prompt: 'History', pending: first.pending, attemptedTopics: first.attemptedTopics },
+    apiKey: 'test-key', endpoint, request,
+  });
+  assert.equal(second.status, 200);
+  assert.deepEqual(second.briefs.map(({ topic }) => topic), ['The Loch Ness hoax', 'Roman concrete']);
+});
+
+test('research fails when the available visuals lack a supported license', async () => {
+  const { request } = fixture({ license: 'All rights reserved' });
+  const result = await runHistoryResearch({ body: { prompt: 'History' }, apiKey: 'test-key', endpoint, request });
+  assert.equal(result.status, 502);
+  assert.match(result.error, /at least two distinct licensed images/);
+});

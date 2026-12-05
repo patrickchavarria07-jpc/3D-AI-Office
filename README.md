@@ -37,7 +37,21 @@ npm run preview
 - Agents can pause to greet a coworker in the hallway and remember recent conversation partners. Their current activity appears in the roster. Changing an agent to Working or Needs Review sends it back to its desk.
 - The workroom holds eight desks and starts with four agents. Use **Add agent** to fill a vacant desk and randomly assign a personality unless you pick one. Agents from older rosters beyond the eight-desk limit stay available in chat and the roster as **Off floor**.
 
-The roster and statuses are saved in this browser. Existing rosters switch to Idle once when upgraded to the break room version. Custom task labels are preserved. Tasks and conversations are simulated locally.
+The roster and statuses are saved in this browser. Existing rosters switch to Idle once when upgraded to the break room version. Custom task labels are preserved. Standard tasks and casual conversations are simulated locally.
+
+## Weekly History Shorts
+
+Run the local Vite server and save a key in **Gemini settings**. In **Tasks → New task**, choose **Weekly History Shorts**, then submit the preset prompt as-is or add a weekly focus. An idle Research bot starts the batch. If all Research bots are busy, use **Start** once one is available.
+
+The research server checks Wikipedia and Crossref for written sources and Wikimedia Commons for visuals. Gemini uses that material to draft two briefs with at least two distinct licensed images apiece. Review the script, sources, and item-page credits in each brief. Approve each independently or use **Request changes** to send revision notes. On an older approved brief with fewer than two images, **Find more images** returns the brief to research. Briefs and approvals are saved in this browser. Approval completes the research brief.
+
+## Make a video
+
+On an approved brief, select **Make video**, choose local English text-to-speech or captions only, and optionally upload a background track up to 24 MB. You can reuse the last uploaded track. An available Design bot renders the selected Commons visuals and timed captions into a 1080 × 1920 MP4, alternating a slow zoom in and out across images. The render task contains a preview, a download link, and the credits for the images used.
+
+Rendering runs on the local Vite server. Keep the office tab open while it works. Videos and uploaded tracks are stored in the project-local `.shorts-media` directory. The server uses `FFMPEG_PATH` when set, then looks for FFmpeg in `.shorts-media`, then on PATH. Use a build that includes libx264, libass, and libflite for narration. For a Windows binary, see the [FFmpeg full builds](https://www.gyan.dev/ffmpeg/builds/).
+
+The **Energetic Shorts narrator** uses your Gemini settings key and sends the approved script to Gemini for speech. Caption timings are estimated from the returned audio duration. The local voice and captions-only modes work without Gemini narration. [Gemini speech generation](https://ai.google.dev/gemini-api/docs/speech-generation)
 
 ## Gemini agent chat
 

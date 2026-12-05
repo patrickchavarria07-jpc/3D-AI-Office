@@ -190,6 +190,15 @@ h2 { font-size: 1.25rem; font-weight: 675; letter-spacing: -0.03em; }
 .task-chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 12px; padding: 2px 8px; color: var(--status); font-size: 0.8125rem; }
 .task-meta, .task-progress, .task-description { color: var(--muted); font-size: 0.875rem; }
 .task-description { flex: 0 0 100%; margin: 0; white-space: pre-wrap; }
+.history-brief, .brief-revision { flex-basis: 100%; }
+.history-brief summary { cursor: pointer; }
+.history-brief h4 { margin: 12px 0 4px; }
+.history-brief p { white-space: pre-wrap; }
+.brief-links a { color: #a9dafa; }
+.video-preview video { display: block; width: min(100%, 300px); max-height: 65vh; margin: 10px 0; background: #151822; }
+.video-preview a { color: #a9dafa; }
+#video-reuse-label input { width: auto; margin: 0 5px 0 0; }
+.brief-revision textarea { display: block; width: min(100%, 36rem); min-height: 5rem; margin: 6px 0; font: inherit; }
 [data-status="failed"] { --status: #f4a1a1; }
 .activity { color: #d6dfec; font-size: 0.875rem; line-height: 1.25; overflow-wrap: anywhere; }
 .agent-persona { color: var(--muted); font-size: 0.8125rem; }
