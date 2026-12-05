@@ -44,7 +44,7 @@ export function loadAgents() {
     const current = localStorage.getItem(storageKey);
     const previous = localStorage.getItem(previousStorageKey);
     const stored = JSON.parse(current ?? previous ?? localStorage.getItem(legacyStorageKey));
-    if (Array.isArray(stored) && stored.length && stored.every(isStoredAgent) &&
+    if (Array.isArray(stored) && (current !== null || stored.length) && stored.every(isStoredAgent) &&
       new Set(stored.map((agent) => agent.id)).size === stored.length) {
       if (current !== null) return stored;
       return (previous !== null ? stored : idleRoster(stored)).map(({ task, ...agent }) => ({

@@ -193,7 +193,7 @@ h2 { font-size: 1.25rem; font-weight: 675; letter-spacing: -0.03em; }
 [data-status="failed"] { --status: #f4a1a1; }
 .activity { color: #d6dfec; font-size: 0.875rem; line-height: 1.25; overflow-wrap: anywhere; }
 .agent-persona { color: var(--muted); font-size: 0.8125rem; }
-.agent-actions { display: flex; justify-content: space-between; align-items: center; width: 100%; gap: 8px; }
+.agent-actions { display: flex; flex-wrap: wrap; align-items: center; width: 100%; gap: 8px; }
 .chat-button { border: 1px solid #424c5a; border-radius: 6px; background: #262d37; color: #e4ebf3; padding: 3px 10px; font-size: 0.875rem; }
 .chat-button:hover { background: #363f4d; }
 .status-control { position: relative; width: max-content; max-width: 100%; }

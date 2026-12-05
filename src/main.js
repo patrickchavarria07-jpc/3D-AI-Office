@@ -66,7 +66,7 @@ const ui = createUI({
   setStatus(id, status) {
     const agent = agents.find((agent) => agent.id === id);
     if (!agent || !Object.hasOwn(statuses, status) || agentHasActiveTask(agent, tasks)) return;
-    agents = agents.map((agent) => agent.id === id ? { ...agent, status } : agent);
+    agent.status = status;
     saveAgents(agents);
     render();
     ui.renderTasks(tasks, agents);
@@ -79,6 +79,32 @@ const ui = createUI({
     saveTaskChanges();
     selectAgent(agent.id);
     document.querySelector('.agent-card.selected')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  },
+  editAgent(id, { name, role, persona }) {
+    const agent = agents.find((agent) => agent.id === id);
+    if (!agent) return;
+    for (const task of tasks) {
+      if (task.assigneeId !== id || taskTypes[task.type].role === role) continue;
+      if (task.status === 'in_progress' || task.status === 'queued') releaseAssignment(task, agent);
+    }
+    Object.assign(agent, { name: name.trim(), role, persona });
+    saveTaskChanges();
+  },
+  removeAgent(id) {
+    const agent = agents.find((agent) => agent.id === id);
+    if (!agent) return;
+    for (const task of tasks) {
+      if (task.assigneeId === id && task.status !== 'done' && task.status !== 'failed') {
+        releaseAssignment(task, agent);
+      }
+    }
+    agents = agents.filter((agent) => agent.id !== id);
+    if (selectedId === id) {
+      selectedId = null;
+      view = 'overview';
+      office?.focus('overview');
+    }
+    saveTaskChanges();
   },
   addTask(values) {
     startTask(addTask(tasks, values));
@@ -187,6 +213,14 @@ function saveTaskChanges() {
   saveAgents(agents);
   render();
   ui.renderTasks(tasks, agents);
+}
+
+function releaseAssignment(task, agent) {
+  if (agent.task === task.id) {
+    if (agentHasActiveTask(agent, tasks)) agent.status = 'Idle';
+    agent.task = '';
+  }
+  updateTask(tasks, task.id, { status: 'queued', assigneeId: null, progress: 0 });
 }
 
 function advanceTasks(minute) {

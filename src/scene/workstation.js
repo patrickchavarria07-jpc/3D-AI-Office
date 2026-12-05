@@ -75,7 +75,7 @@ function makeRobot(group, color) {
   }
   cylinder(head, frame, 0.015, 0.02, 0.14, 0.15, 0.44, 0);
   mesh(head, new THREE.SphereGeometry(0.049, 12, 8), faceLight, 0.15, 0.52, 0);
-  return { robot, head, faceLight, arms, legs, mug, glass, book };
+  return { robot, head, faceLight, arms, legs, mug, glass, book, shell };
 }
 
 function paintScreen(ctx, status, role, index) {
@@ -121,7 +121,7 @@ export function createDesk(parent, index) {
   box(group, frame, 0.52, 0.045, 0.29, -0.12, 1.1, -0.25, 0.019);
   box(group, frame, 0.12, 0.26, 0.12, -0.12, 1.22, -0.29, 0.023);
   box(group, frame, 1.52, 0.9, 0.105, -0.12, 1.71, -0.31, 0.05);
-  const screenTexture = textTexture(384, 224, (ctx) => {
+  function paintAvailable(ctx) {
     ctx.fillStyle = '#202936';
     ctx.fillRect(0, 0, 384, 224);
     ctx.font = '600 22px monospace';
@@ -129,7 +129,8 @@ export function createDesk(parent, index) {
     ctx.fillStyle = '#9fb5ba';
     ctx.fillText(`DESK ${String(index + 1).padStart(2, '0')} AVAILABLE`, 192, 119);
     ctx.textAlign = 'start';
-  });
+  }
+  const screenTexture = textTexture(384, 224, paintAvailable);
   screenTexture.anisotropy = 4;
   const screenMaterial = new THREE.MeshBasicMaterial({ map: screenTexture, toneMapped: false });
   mesh(group, new THREE.PlaneGeometry(1.42, 0.80), screenMaterial, deskScreen.x, 1.71, deskScreen.z).castShadow = false;
@@ -161,10 +162,10 @@ export function createDesk(parent, index) {
   halo.position.set(0, 0.041, 0.21);
   halo.visible = false;
   group.add(halo);
-  return { group, accent, screenTexture, halo, deskGlow };
+  return { group, accent, screenTexture, halo, deskGlow, paintAvailable };
 }
 
-export function createWorkstation(parent, agent, index, { group, accent, screenTexture, halo }) {
+export function createWorkstation(parent, agent, index, { group, accent, screenTexture, halo, paintAvailable }) {
   const { x, z } = group.position;
   group.userData.agentId = agent.id;
   const color = roles[agent.role].color;
@@ -173,7 +174,7 @@ export function createWorkstation(parent, agent, index, { group, accent, screenT
   actor.position.set(x + deskSeat.x, 0, z + deskSeat.z);
   actor.userData.agentId = agent.id;
   parent.add(actor);
-  const { robot, head, faceLight, arms, legs, mug, glass, book } = makeRobot(actor, color);
+  const { robot, head, faceLight, arms, legs, mug, glass, book, shell } = makeRobot(actor, color);
 
   const badgeMaterial = new THREE.MeshBasicMaterial({ toneMapped: false });
   const badge = mesh(actor, new THREE.SphereGeometry(0.072, 14, 10), badgeMaterial, 0, 1.84, 0);
@@ -203,6 +204,20 @@ export function createWorkstation(parent, agent, index, { group, accent, screenT
 
   let currentStatus;
   return {
+    dispose() {
+      actor.removeFromParent();
+      actor.traverse((object) => {
+        if (object.isMesh) object.geometry.dispose();
+      });
+      for (const surface of [shell, faceLight, badgeMaterial, name.material, speech.material]) surface.dispose();
+      nameTexture.dispose();
+      speech.material.map?.dispose();
+      delete group.userData.agentId;
+      halo.visible = false;
+      accent.color.set('#748476');
+      paintAvailable(screenTexture.image.getContext('2d'));
+      screenTexture.needsUpdate = true;
+    },
     sync(status, selected) {
       halo.visible = selected;
       if (currentStatus === status) return;

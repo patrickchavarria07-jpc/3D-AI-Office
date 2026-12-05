@@ -240,6 +240,7 @@ export function createOffice(container, { onPick, onNavigate, onActivity, onCloc
     },
     applyFurniture(edits, planned) {
       environment.placeFurniture(edits);
+      destinations = planned;
       routine = makeRoutine(planned);
       roster.forEach((agent, index) => {
         routine.add(agent, index, ...workstationPosition(index));
@@ -247,17 +248,38 @@ export function createOffice(container, { onPick, onNavigate, onActivity, onCloc
       });
     },
     sync(agents, selectedId) {
-      roster = agents.slice(0, deskCapacity);
+      const nextRoster = agents.slice(0, deskCapacity);
+      let resetRoutine = false;
+      roster.forEach((previous, index) => {
+        const next = nextRoster[index];
+        if (previous.id === next?.id && previous.name === next.name &&
+          previous.role === next.role && previous.persona === next.persona) return;
+        workstations.get(previous.id).dispose();
+        workstations.delete(previous.id);
+        resetRoutine = true;
+      });
+      roster = nextRoster.map((agent) => ({ ...agent }));
+      if (resetRoutine) {
+        routine = makeRoutine(destinations);
+        activities.clear();
+      }
       roster.forEach((agent, index) => {
         if (!workstations.has(agent.id)) {
           const [x, z] = workstationPosition(index);
           const station = createWorkstation(desks, agent, index, deskSlots[index]);
           workstations.set(agent.id, station);
-          routine.add(agent, index, x, z);
+          if (!resetRoutine) routine.add(agent, index, x, z);
         }
+        if (resetRoutine) routine.add(agent, index, ...workstationPosition(index));
         routine.setStatus(agent.id, agent.status);
         workstations.get(agent.id).sync(agent.status, agent.id === selectedId);
       });
+      if (activeView.type === 'agent' && !workstations.has(activeView.id)) {
+        activeView = { type: 'overview' };
+        applyView();
+      } else if (resetRoutine && activeView.type === 'agent') {
+        applyView();
+      }
     },
     focus(type, index) {
       activeView = { type, index };

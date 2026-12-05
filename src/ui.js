@@ -31,7 +31,13 @@ function taskChip(task, includeTitle = false) {
   return chip;
 }
 
-export function createUI({ selectAgent, setStatus, addAgent, setPreset, openChat, addTask, startTask, reviewTask }) {
+export function createUI({ selectAgent, setStatus, addAgent, editAgent, removeAgent, setPreset, openChat, addTask, startTask, reviewTask }) {
+  let editingId;
+  const formTitle = dialog.querySelector('h2');
+  const addTitle = formTitle.textContent;
+  const submitAgent = form.querySelector('[type="submit"]');
+  const taskInput = form.elements.task;
+  const taskInputLabel = form.querySelector('[for="agent-task"]');
   const taskList = document.querySelector('#task-list');
   const taskDialog = document.querySelector('#task-dialog');
   const taskForm = document.querySelector('#task-form');
@@ -87,7 +93,10 @@ export function createUI({ selectAgent, setStatus, addAgent, setPreset, openChat
     chat.type = 'button';
     chat.setAttribute('aria-label', `Chat with ${agent.name}`);
     chat.addEventListener('click', () => openChat(agent));
-    actions.append(status, chat);
+    actions.append(status, chat, taskButton('Edit', () => openAgentForm(agent)),
+      taskButton('Remove', () => {
+        if (window.confirm(`Remove ${agent.name} from the office?`)) removeAgent(agent.id);
+      }));
     details.append(actions);
     card.append(button, details);
     list.append(card);
@@ -104,7 +113,22 @@ export function createUI({ selectAgent, setStatus, addAgent, setPreset, openChat
     entry.textContent = personality.label;
     return entry;
   }));
-  addButton.addEventListener('click', () => dialog.showModal());
+  function openAgentForm(agent) {
+    editingId = agent?.id;
+    form.reset();
+    form.elements.name.setCustomValidity('');
+    formTitle.textContent = agent ? 'Edit agent' : addTitle;
+    defaultPersona.textContent = agent ? 'Role default' : 'Random personality';
+    submitAgent.textContent = agent ? 'Save changes' : 'Add agent';
+    taskInput.hidden = taskInputLabel.hidden = Boolean(agent);
+    if (agent) {
+      form.elements.name.value = agent.name;
+      form.elements.role.value = agent.role;
+      form.elements.persona.value = agent.persona && Object.hasOwn(personalities, agent.persona) ? agent.persona : '';
+    }
+    dialog.showModal();
+  }
+  addButton.addEventListener('click', () => openAgentForm());
   document.querySelector('#close-add').addEventListener('click', () => dialog.close());
   document.querySelector('#cancel-add').addEventListener('click', () => dialog.close());
   form.elements.name.addEventListener('input', () => form.elements.name.setCustomValidity(''));
@@ -116,7 +140,8 @@ export function createUI({ selectAgent, setStatus, addAgent, setPreset, openChat
       form.reportValidity();
       return;
     }
-    addAgent(values);
+    if (editingId) editAgent(editingId, values);
+    else addAgent(values);
     form.reset();
     dialog.close();
   });
@@ -144,7 +169,7 @@ export function createUI({ selectAgent, setStatus, addAgent, setPreset, openChat
         const row = node('li', 'task-row');
         const assignee = agents.find((agent) => agent.id === task.assigneeId);
         row.append(node('strong', '', task.title), taskChip(task),
-          node('span', 'task-meta', `${task.type} · ${assignee?.name ?? 'Unassigned'}`));
+          node('span', 'task-meta', `${task.type} · ${assignee?.name ?? (task.assigneeId ? 'Removed agent' : 'Unassigned')}`));
         if (task.description) row.append(node('p', 'task-description', task.description));
         if (task.status === 'in_progress') {
           const label = node('span', 'task-progress');
@@ -169,11 +194,30 @@ export function createUI({ selectAgent, setStatus, addAgent, setPreset, openChat
       if (entry) entry.activity.textContent = label;
     },
     render(agents, selectedId, view, tasks) {
+      for (const [id, entry] of cards) {
+        if (!agents.some((agent) => agent.id === id)) {
+          entry.card.remove();
+          cards.delete(id);
+        }
+      }
       agents.forEach((agent, index) => {
-        const { card, button, select, status, taskSlot } = cards.get(agent.id) ?? addCard(agent, index);
+        const { card, button, select, status, taskSlot, activity } = cards.get(agent.id) ?? addCard(agent, index);
         const selected = agent.id === selectedId;
         card.classList.toggle('selected', selected);
         button.setAttribute('aria-pressed', String(selected));
+        const offFloor = index >= deskCapacity;
+        if (button.disabled !== offFloor) activity.textContent = offFloor ? 'No desk assigned' : 'At desk';
+        button.disabled = offFloor;
+        button.querySelector('.desk-label').textContent = button.disabled ? 'Off floor' : `Desk ${String(index + 1).padStart(2, '0')}`;
+        const role = roles[agent.role];
+        const icon = button.querySelector('.role-icon');
+        icon.textContent = role.icon;
+        icon.style.setProperty('--role-color', role.color);
+        button.querySelector('.agent-name').textContent = agent.name;
+        button.querySelector('.agent-role').textContent = agent.role;
+        card.querySelector('.agent-persona').textContent = personalityFor(agent).label;
+        card.querySelector('.chat-button').setAttribute('aria-label', `Chat with ${agent.name}`);
+        select.setAttribute('aria-label', `Status for ${agent.name}`);
         select.value = agent.status;
         select.disabled = agentHasActiveTask(agent, tasks);
         status.dataset.status = statuses[agent.status].css;
