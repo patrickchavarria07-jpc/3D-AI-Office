@@ -42,11 +42,27 @@ function readBrief(value, minimumImages = minimumShortsImages) {
     const preview = visualPreview(visual?.preview);
     return title && url && license && credit ? [{ title, url, license, credit, ...(preview && { preview }) }] : [];
   }) : [];
+  // Archive-video briefs render around a public-domain film clip, so images are
+  // optional. A still-image brief still requires the usual minimum images.
+  const footage = value?.footage && typeof value.footage.media === 'string' ? {
+    id: field(value.footage.id, 120),
+    title: field(value.footage.title, 180),
+    url: publicLink(value.footage.url),
+    media: field(value.footage.media, 400),
+    credit: field(value.footage.credit, 220),
+    license: field(value.footage.license, 140),
+    length: Number(value.footage.length) || 0,
+    start: Number(value.footage.start) || 0,
+    end: Number(value.footage.end) || 0,
+  } : null;
+  const hasVideo = Boolean(footage && footage.media);
   if (!title || !topicKey(topic) || !hook || !script || !shots.length ||
-    new Set(sources.map(({ url }) => url)).size < 2 || countShortsImages(visuals) < minimumImages) return null;
+    new Set(sources.map(({ url }) => url)).size < 2 ||
+    (hasVideo ? false : countShortsImages(visuals) < minimumImages)) return null;
   const brief = { title, topic, hook, script, shots, sources, visuals, uncertainty: field(value.uncertainty, 500),
-    question: field(value.question, 180), takeaway: field(value.takeaway, 250) };
-  const storyboard = readStoryboard({ ...brief, storyboard: value.storyboard });
+    question: field(value.question, 180), takeaway: field(value.takeaway, 250),
+    ...(hasVideo ? { kind: 'archive-video', footage } : {}) };
+  const storyboard = hasVideo ? [] : readStoryboard({ ...brief, storyboard: value.storyboard });
   return storyboard.length ? { ...brief, storyboard } : brief;
 }
 
@@ -143,6 +159,63 @@ async function archiveSearch(request, query, limit) {
     const url = `https://archive.org/details/${identifier}`;
     return { title, url, excerpt, kind: 'archive' };
   }).filter(({ title, url, excerpt }) => title && url && excerpt);
+}
+
+// Only public-domain / CC0 / CC-BY archive items may be used in a render.
+function isArchiveLicense(license) {
+  const text = field(license, 140).toLowerCase();
+  if (!text) return true; // older items often carry no license field = public domain
+  return /public\s*domain|cc0|creativecommons\.org\/publicdomain|cc\s*by/.test(text);
+}
+
+// Archive video source: search the Internet Archive for public-domain films and
+// newsreels, fetch each item's metadata, and return the best downloadable MP4
+// with its license and credit. These are vintage/archival films, not real
+// sighting clips, but they are legally reusable in a render. Two-step API:
+// advancedsearch (items) then /metadata/{id} (files + license).
+async function archiveVideoSearch(request, query, limit) {
+  const qs = ['q=' + encodeURIComponent(`${query} AND mediatype:(movies)`),
+    'fl%5B%5D=identifier', 'fl%5B%5D=title', 'fl%5B%5D=creator',
+    `rows=${limit * 3}`, 'output=json'].join('&');
+  const searchResponse = await request(`https://archive.org/advancedsearch.php?${qs}`, {
+    headers: { 'User-Agent': userAgent }, signal: AbortSignal.timeout(12000),
+  });
+  if (!searchResponse.ok) throw new Error('Archive video search failed');
+  const value = await searchResponse.json();
+  const docs = (value?.response?.docs ?? []).slice(0, limit * 3);
+  const found = [];
+  for (const doc of docs) {
+    if (found.length >= limit) break;
+    const identifier = field(doc.identifier, 120);
+    if (!identifier) continue;
+    try {
+      const metaResponse = await request(`https://archive.org/metadata/${encodeURIComponent(identifier)}`, {
+        headers: { 'User-Agent': userAgent }, signal: AbortSignal.timeout(12000),
+      });
+      if (!metaResponse.ok) continue;
+      const meta = await metaResponse.json();
+      const license = field(meta?.metadata?.licenseurl ?? meta?.metadata?.rights ?? '', 140);
+      if (!isArchiveLicense(license)) continue;
+      const credit = plainText(meta?.metadata?.creator ?? meta?.metadata?.uploader ?? '', 220) || 'Internet Archive';
+      // Pick the smallest MP4 to keep the download under the render size cap.
+      const mp4Files = (meta?.files ?? []).filter((item) =>
+        /\.mp4$/i.test(item.name ?? '') || /mpeg4|h\.264|\bmp4\b/i.test(item.format ?? ''));
+      const file = mp4Files.sort((a, b) => (Number(a.size) || 0) - (Number(b.size) || 0))[0];
+      if (!file) continue;
+      const length = Number(file.length) || 0;
+      if (!length || length < 20 || length > 900) continue; // usable clip length: 20s–15min
+      found.push({
+        id: identifier,
+        title: field(doc.title || meta?.metadata?.title, 180),
+        url: `https://archive.org/details/${identifier}`,
+        media: `https://archive.org/download/${identifier}/${file.name}`,
+        credit, license: license || 'Public Domain', length, start: 0, end: length,
+      });
+    } catch {
+      // Skip this item on any error; the next candidate is tried.
+    }
+  }
+  return found.slice(0, limit);
 }
 
 async function findEvidence(request, query, visualQuery, sourceQuery, addImages) {
@@ -258,7 +331,11 @@ export async function runHistoryResearch({ body, apiKey, endpoint, request }) {
         skipped.sources++;
         continue;
       }
-      if (countShortsImages(visuals) < minimumShortsImages) {
+      // Find a public-domain archive video clip for this angle. A brief with
+      // footage renders around the clip, so it does not require licensed images.
+      const footageResult = await Promise.allSettled([archiveVideoSearch(request, query, 1)]);
+      const footage = footageResult[0].status === 'fulfilled' ? footageResult[0].value[0] ?? null : null;
+      if (!footage && countShortsImages(visuals) < minimumShortsImages) {
         skipped.images++;
         continue;
       }
@@ -276,6 +353,7 @@ export async function runHistoryResearch({ body, apiKey, endpoint, request }) {
           'Return one JSON object with title, hook (a one-sentence hook for the subject), script (a 30–45 second narration about the subject), shots (array of strings),',
           'Write an original script in your own words that fits the subject. Do not force a trivia framing. Use sources to verify facts. Do not copy or closely paraphrase articles, existing videos, or transcripts.',
         ]),
+        ...(footage ? ["A public-domain archive video clip is provided for this brief. Do not include a storyboard or image indexes; write the script to play over the clip."] : []),
         'Supply question (one specific question this episode answers) and takeaway (what the viewer learns beyond the source material). Make the story answer that question.',
         'uncertainty (string), sourceIndexes and visualIndexes (arrays of zero-based indexes into the supplied lists).',
         'Cite two relevant references and aim for four or five useful licensed images. Two are enough when more would be filler. Look for relevant maps, period illustrations, archival documents, and surviving objects as alternatives to photos.',
@@ -284,7 +362,7 @@ export async function runHistoryResearch({ body, apiKey, endpoint, request }) {
         'Begin the first cue at the start of the script. Cut at changes in the story, hold on documents long enough to read, and reserve one sound for the main reveal.',
         'Use document only for image entries marked document. Use map only with a relevant locationIndex from the supplied locations, and include its linked source in sourceIndexes. Do not propose routes, invented coordinates, or alleged document lines.',
         'If addImages is true, the previous brief already has sources. Keep its story and update the shots to use the selected images.',
-      ].join(' '), { prompt, topic, sources, visuals, locations, previous, feedback, addImages });
+      ].join(' '), { prompt, topic, sources, visuals, locations, footage, previous, feedback, addImages });
       if (!draft) {
         skipped.draft++;
         continue;
@@ -305,6 +383,7 @@ export async function runHistoryResearch({ body, apiKey, endpoint, request }) {
         }),
         topic, sources: addImages && previous ? previous.sources : pick(sources, draft.sourceIndexes),
         visuals: selectedVisuals,
+        footage,
       });
       if (!brief) {
         skipped.draft++;
