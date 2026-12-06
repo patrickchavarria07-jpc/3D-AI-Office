@@ -57,7 +57,7 @@ function fixture(options = {}) {
 test('weekly research skips archived topics and saves only source and visual records returned by the APIs', async () => {
   const { request, requests } = fixture({ draft: { sources: [{ url: 'https://invented.example' }] } });
   const result = await runHistoryResearch({
-    body: { prompt: 'Historical fun facts', topics: ['roman concrete'] }, apiKey: 'test-key', endpoint, request,
+    body: { prompt: 'Historical fun facts', topics: ['roman concrete'], style: 'did-you-know' }, apiKey: 'test-key', endpoint, request,
   });
   assert.equal(result.status, 200);
   assert.deepEqual(result.briefs.map(({ topic }) => topic), ['Antikythera mechanism', 'The Loch Ness hoax']);
@@ -170,4 +170,18 @@ test('research fails when the available visuals lack a supported license', async
   const result = await runHistoryResearch({ body: { prompt: 'History' }, apiKey: 'test-key', endpoint, request });
   assert.equal(result.status, 502);
   assert.match(result.error, /at least two distinct licensed images/);
+});
+
+test('brief style does not force the "Did you know?" trivia opening', async () => {
+  const { request } = fixture({ draft: { hook: 'A structured hook about the subject.', script: 'A subject-focused narration.' } });
+  const result = await runHistoryResearch({
+    body: { prompt: 'Ghost sightings in old houses', topics: ['hauntings'], style: 'brief' },
+    apiKey: 'test-key', endpoint, request,
+  });
+  assert.equal(result.status, 200);
+  assert.ok(result.briefs.length > 0);
+  for (const brief of result.briefs) {
+    assert.ok(brief.hook && !brief.hook.startsWith('Did you know?'), `hook should not start with Did you know?, got: ${brief.hook}`);
+    assert.ok(brief.script && !brief.script.startsWith('Did you know?'), `script should not start with Did you know?, got: ${brief.script}`);
+  }
 });

@@ -14,7 +14,7 @@ export const backendRegistry = {
     roles: ['Research'],
     server: true,
     label: 'Research',
-    fields: ['workflow'],
+    fields: ['workflow', 'style'],
     note: 'Drafts structured briefs from sources using Gemini.',
   },
   render: {

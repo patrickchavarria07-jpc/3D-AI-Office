@@ -185,3 +185,51 @@ test('a cryptid or bigfoot prompt stays on the history workflow', async () => {
   assert.equal(result.template.backend, 'research');
   assert.equal(result.template.fields.workflow, 'history');
 });
+
+test('a ghost-sighting prompt is forced to the brief style, not did-you-know', async () => {
+  // A subject prompt (no fun-fact/trivia signal) must not use the trivia framing.
+  const request = mockRequest({
+    title: 'Ghost sighting brief',
+    description: 'Prepare a structured brief about ghost sightings.',
+    backend: 'research',
+    role: 'Research',
+    fields: { workflow: 'history', style: 'did-you-know' },
+    confidence: 'medium',
+  });
+  const result = await runPlanner({
+    ...base,
+    body: { prompt: 'Look for ghost sighting videos, gather their information, and prepare a structured brief for a short.' },
+    request,
+  });
+  assert.equal(result.status, 200);
+  assert.equal(result.template.fields.workflow, 'history');
+  assert.equal(result.template.fields.style, 'brief');
+});
+
+test('an explicit fun-fact prompt keeps the did-you-know style', async () => {
+  const request = mockRequest({
+    title: 'Did you know short',
+    description: 'A Did you know fun fact short.',
+    backend: 'research',
+    role: 'Research',
+    fields: { workflow: 'history', style: 'did-you-know' },
+    confidence: 'high',
+  });
+  const result = await runPlanner({
+    ...base,
+    body: { prompt: 'Find a Did you know fun fact about an obscure invention and make a short.' },
+    request,
+  });
+  assert.equal(result.status, 200);
+  assert.equal(result.template.fields.style, 'did-you-know');
+});
+
+test('the style guard also applies to invalid drafts', async () => {
+  const request = mockRequest({
+    title: '', description: '', backend: 'research', role: 'Research',
+    fields: { workflow: 'history', style: 'did-you-know' },
+  });
+  const result = await runPlanner({ ...base, body: { prompt: 'ghost sighting videos brief' }, request });
+  assert.equal(result.status, 422);
+  assert.equal(result.template.fields.style, 'brief');
+});
