@@ -310,16 +310,24 @@ export function createRoutine(random = Math.random, memory = {}, { onVisit, dest
   // their work. `sync` is null unless a standup is pending or in progress.
   function startSync(time) {
     if (sync && !sync.finished) return false;
-    const invited = [...agents.values()].filter((agent) => agent.status === 'Idle');
-    if (invited.length < 1) return false;
+    // The meeting table only has as many chairs as syncSeats, so invite at
+    // most that many idle agents, preferring those already at their desks.
+    // Everyone else keeps following their normal routine.
+    const idle = [...agents.values()].filter((agent) => agent.status === 'Idle');
+    if (idle.length < 1) return false;
+    const invited = [
+      ...idle.filter((agent) => agent.phase === 'desk'),
+      ...idle.filter((agent) => agent.phase !== 'desk'),
+    ].slice(0, syncSeats.length);
     const seats = syncSeats.slice(0, invited.length);
     sync = {
       invited, seats, order: invited.slice(),
       gatherUntil: time + 40, started: null, finished: false,
     };
-    // Assign each invited agent a seat up front so reservations block others.
+    // Assign each invited agent at a desk a seat up front so reservations
+    // block others. Agents who are out will claim a free seat once home.
     sync.order.forEach((agent, index) => {
-      if (agent.phase === 'desk') depart(agent, seats[index]);
+      if (agent.phase === 'desk' && seats[index] && !reservations.has(seats[index])) depart(agent, seats[index]);
     });
     return true;
   }
@@ -350,7 +358,7 @@ export function createRoutine(random = Math.random, memory = {}, { onVisit, dest
   }
 
   function joinSync(agent) {
-    if (!sync || sync.finished || sync.started !== null) return;
+    if (!sync || sync.finished || sync.started !== null || !sync.invited.includes(agent)) return;
     if (agent.phase === 'desk') {
       const seat = sync.seats.find((spot) => !reservations.has(spot));
       if (seat) depart(agent, seat);
@@ -536,7 +544,7 @@ export function createRoutine(random = Math.random, memory = {}, { onVisit, dest
           sendHome(agent);
         } else if (show && !show.finished) {
           joinShow(agent);
-        } else if (sync && !sync.finished) {
+        } else if (sync && !sync.finished && sync.invited.includes(agent)) {
           joinSync(agent);
         } else if (agent.phase === 'desk' && time >= agent.next) {
           const destination = chooseDestination(agent, time, period);
