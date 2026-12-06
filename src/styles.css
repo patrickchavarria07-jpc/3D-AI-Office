@@ -127,6 +127,9 @@ h1, h2, h3, p { margin: 0; }
 .wall-toggle { background: #262d38; border: 1px solid #394355; border-radius: 6px; padding: 4px 8px; }
 .wall-toggle[aria-pressed="true"] { color: #dbffc0; border-color: #6b8755; background: #2f3b31; }
 .wall-toggle:hover { border-color: #86996e; }
+.sync-button { color: #cfe8ff; border-color: #3a5a78; }
+.sync-button:hover { border-color: #5f8bb8; background: #233140; }
+.sync-button:disabled { opacity: 0.45; cursor: not-allowed; }
 .presets {
   display: flex;
   gap: 3px;

@@ -1,4 +1,4 @@
-import { makeIdleExchange, personalityFor } from '../personalities.js';
+import { makeIdleExchange, personalityFor, syncLineFor, workLineFor } from '../personalities.js';
 import { breakRoom, hallway, hasClearSight, meetingRoom, roomJunction, showRoom, workroom } from '../layout.js';
 import { officeClock, officeWeekday } from './office-clock.js';
 import { breakBounds, breakDoorLanes, movePoint, pieces, recreation } from '../furniture.js';
@@ -71,6 +71,20 @@ const spots = [
   { point: [meetingRoom.doorX, 1.47], approach: [meetingRoom.doorX, 2.94], action: 'meeting', room: 'meeting room', facing: Math.PI, duration: 8, label: 'Looking around the meeting room' },
   { point: [2.94, 3.80], action: 'walk', facing: Math.PI / 2, duration: 4, label: 'Looking around the office' },
 ];
+
+// Seats around the meeting-room table for sync standups. Agents gather here
+// to report on their work in their own voice. Positions match the four chairs
+// built in environment.js, each facing the table center.
+const syncSeats = [0, 1, 2, 3].map((i) => {
+  const angle = Math.PI * i / 2;
+  const seat = [meetingRoom.tableX + Math.sin(angle) * 1.68, meetingRoom.tableZ + Math.cos(angle) * 1.55];
+  const facing = Math.atan2(meetingRoom.tableX - seat[0], meetingRoom.tableZ - seat[1]);
+  return {
+    point: seat, approach: [meetingRoom.doorX, 2.94], via: [meetingRoom.doorX, 1.49],
+    action: 'sync', room: 'meeting room', facing, duration: 30,
+    label: 'At the sync', pose: 'sitting', seatHeight: 0.68, sync: true,
+  };
+});
 
 export function planFurnitureRoutes(edits) {
   if (!Object.keys(edits).some((id) => pieces[id] && !pieces[id].art)) return spots;
@@ -186,6 +200,10 @@ export function createRoutine(random = Math.random, memory = {}, { onVisit, dest
   let conversation;
   let nextSocialCheck = 0;
   let show;
+  // A sync standup: idle agents gather at the meeting-room table and take
+  // turns reporting on their work in their own voice. Mirrors the Show & Tell
+  // lifecycle but is user-triggered (and can auto-fire each morning).
+  let sync;
 
   function canTalk(first, second, time) {
     return time >= Math.max(first.spokeWith.get(second.id) ?? 0, second.spokeWith.get(first.id) ?? 0);
@@ -287,6 +305,60 @@ export function createRoutine(random = Math.random, memory = {}, { onVisit, dest
     return { ...activity, line, gesture: line ? 'speaking' : 'listening', gestureProgress: turnTime - turn };
   }
 
+  // --- Sync standup lifecycle ---------------------------------------------
+  // Idle agents gather at the meeting-room table and take turns reporting on
+  // their work. `sync` is null unless a standup is pending or in progress.
+  function startSync(time) {
+    if (sync && !sync.finished) return false;
+    const invited = [...agents.values()].filter((agent) => agent.status === 'Idle');
+    if (invited.length < 1) return false;
+    const seats = syncSeats.slice(0, invited.length);
+    sync = {
+      invited, seats, order: invited.slice(),
+      gatherUntil: time + 40, started: null, finished: false,
+    };
+    // Assign each invited agent a seat up front so reservations block others.
+    sync.order.forEach((agent, index) => {
+      if (agent.phase === 'desk') depart(agent, seats[index]);
+    });
+    return true;
+  }
+
+  function startSyncWhenReady(time) {
+    if (!sync || sync.finished || sync.started !== null) return;
+    const arrived = sync.invited.filter((agent) => agent.phase === 'visiting' && sync.seats.includes(agent.spot));
+    if (arrived.length && (arrived.length === sync.invited.length || time >= sync.gatherUntil)) {
+      sync.started = time;
+    }
+  }
+
+  function describeSync(agent, time) {
+    if (sync.started === null) return { label: 'Gathering for the sync', pose: 'sitting', seatHeight: agent.spot.seatHeight };
+    const turnTime = (time - sync.started) / 3.4;
+    const turn = Math.floor(turnTime);
+    const speaker = sync.order[turn % sync.order.length];
+    const line = speaker === agent ? syncLineFor(agent, turn) : undefined;
+    const activity = {
+      label: speaker === agent ? 'Reporting at the sync' : 'Listening at the sync',
+      pose: 'sitting', seatHeight: agent.spot.seatHeight,
+    };
+    if (turn >= sync.order.length * 2) {
+      sync.finished = true;
+      return { ...activity, label: 'Sync finished' };
+    }
+    return { ...activity, line, gesture: line ? 'speaking' : 'listening', gestureProgress: turnTime - turn };
+  }
+
+  function joinSync(agent) {
+    if (!sync || sync.finished || sync.started !== null) return;
+    if (agent.phase === 'desk') {
+      const seat = sync.seats.find((spot) => !reservations.has(spot));
+      if (seat) depart(agent, seat);
+    } else if (!sync.seats.includes(agent.spot)) {
+      sendHome(agent);
+    }
+  }
+
   function planRemark(agent, action, time, delay) {
     const line = agent.personality.remarks[action];
     const start = time + delay;
@@ -380,7 +452,18 @@ export function createRoutine(random = Math.random, memory = {}, { onVisit, dest
   function describe(agent, time) {
     if (agent.greeting) return describeSocial(agent, agent.greeting, time, true);
     if (agent.phase === 'desk') {
-      if (agent.status === 'Working') return { label: 'Working at desk', pose: 'sitting', gesture: 'typing' };
+      if (agent.announce) return { label: 'At desk', pose: 'sitting', line: agent.announce.line, gesture: 'speaking' };
+      if (agent.status === 'Working') {
+        // Cycle work lines so a working agent narrates its effort in its own
+        // voice instead of typing silently. The line changes every ~7s and
+        // pauses between so it never reads as constant chatter.
+        const tick = Math.floor(time / 7);
+        const inSpeech = (time % 7) < 3.2;
+        return {
+          label: 'Working at desk', pose: 'sitting', gesture: 'typing',
+          line: inSpeech ? workLineFor(agent, tick) : undefined,
+        };
+      }
       return withRemark(agent, { label: 'At desk', pose: 'sitting' }, time);
     }
     const travelPose = agent.moved ? 'walking' : 'standing';
@@ -392,6 +475,7 @@ export function createRoutine(random = Math.random, memory = {}, { onVisit, dest
       return { label, pose: travelPose };
     }
     if (show && !show.finished && showSpots.has(agent.spot)) return describeShow(agent, time);
+    if (sync && !sync.finished && sync.seats.includes(agent.spot)) return describeSync(agent, time);
     if (conversation && (agent === conversation.first || agent === conversation.second) &&
       time < conversation.started + conversation.lines.length * 2.35) return describeSocial(agent, conversation, time, false);
     return withRemark(agent, {
@@ -412,12 +496,23 @@ export function createRoutine(random = Math.random, memory = {}, { onVisit, dest
         facing: deskFacing, status: 'Idle', phase: 'desk', next: null, personality: personalityFor(agent),
         greetAfter: 0, spokeWith, recentActivities: saved?.activities ?? [],
         periodIndex: -1, visitedThisPeriod: new Set(), remarkAfter: 0, remark: null,
+        announce: null,
       });
     },
     setStatus(id, status) {
       const agent = agents.get(id);
       agent.status = status;
       if (status !== 'Idle') agent.remark = null;
+    },
+    // Have an agent announce a line in their own voice for a few seconds, used
+    // to celebrate a task finishing or needing review.
+    announce(id, line, duration = 4) {
+      const agent = agents.get(id);
+      if (!agent || !line) return;
+      agent.announce = { line, remaining: duration };
+    },
+    startSync(time) {
+      return startSync(time);
     },
     update(time, seconds, present) {
       const clock = officeClock(time);
@@ -432,11 +527,17 @@ export function createRoutine(random = Math.random, memory = {}, { onVisit, dest
           agent.visitedThisPeriod.clear();
         }
         if (agent.next === null) agent.next = time + schedule.firstBreak * (0.5 + random() * 1.5) + random() * 2;
+        if (agent.announce) {
+          agent.announce.remaining -= seconds;
+          if (agent.announce.remaining <= 0) agent.announce = null;
+        }
         if (pauseForGreeting(agent, time)) continue;
         if (agent.status !== 'Idle' || (agent.spot === presenterSpot && (!show || show.finished))) {
           sendHome(agent);
         } else if (show && !show.finished) {
           joinShow(agent);
+        } else if (sync && !sync.finished) {
+          joinSync(agent);
         } else if (agent.phase === 'desk' && time >= agent.next) {
           const destination = chooseDestination(agent, time, period);
           if (destination) depart(agent, destination);
@@ -453,6 +554,7 @@ export function createRoutine(random = Math.random, memory = {}, { onVisit, dest
           memory.rememberActivities?.(agent.id, agent.recentActivities);
         }
         if (agent.phase === 'visiting' && !(show && !show.finished && showSpots.has(agent.spot)) &&
+          !(sync && !sync.finished && sync.seats.includes(agent.spot)) &&
           time - agent.arrived >= agent.spot.duration) sendHome(agent);
         if (agent.phase === 'returning') {
           const arrived = walk(agent, agent.returnPath, seconds * pace(agent, agent.returnPath));
@@ -467,6 +569,12 @@ export function createRoutine(random = Math.random, memory = {}, { onVisit, dest
         agent.moved = agent.x !== x || agent.z !== z;
       }
       startShowWhenReady(time);
+      startSyncWhenReady(time);
+      if (sync && sync.finished) {
+        for (const agent of sync.invited) {
+          if (agent.phase === 'visiting' && sync.seats.includes(agent.spot)) sendHome(agent);
+        }
+      }
       const first = reservations.get(firstChatSpot);
       const second = reservations.get(secondChatSpot);
       if (first?.phase !== 'visiting' || second?.phase !== 'visiting') {

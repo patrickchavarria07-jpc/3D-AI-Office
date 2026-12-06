@@ -233,6 +233,12 @@ export function createOffice(container, { onPick, onNavigate, onActivity, onCloc
 
   return {
     setWallsVisible: environment.setWallsVisible,
+    startSync() {
+      return routine.startSync(simulationTime);
+    },
+    announce(id, line, duration) {
+      routine.announce(id, line, duration);
+    },
     setRealisticLighting(enabled) {
       environment.setRealisticLighting(enabled);
       scene.fog.density = enabled ? 0.018 : 0.029;
