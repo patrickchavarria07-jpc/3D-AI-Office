@@ -37,6 +37,17 @@ function fixture(options = {}) {
     if (address.hostname === 'api.crossref.org') return Response.json({
       message: { items: [{ title: ['Research paper'], URL: 'https://doi.org/10.0000/example', abstract: '<p>Research evidence.</p>' }] },
     });
+    if (address.hostname === 'www.reddit.com') {
+      if (options.communityBlock) return new Response('blocked', { status: 403 });
+      const sub = (address.pathname.match(/^\/r\/([^/]+)/) || [])[1] || 'Paranormal';
+      const posts = options.community ?? [{ title: 'A haunted house sighting', selftext: 'I saw a figure in the hallway at 3am.', permalink: `/r/${sub}/comments/abc/a_haunted_house_sighting/` }];
+      return Response.json({ data: { children: posts.map((post) => ({ data: post })) } });
+    }
+    if (address.hostname === 'archive.org') {
+      if (options.archiveBlock) return new Response('blocked', { status: 403 });
+      const docs = options.archive ?? [{ identifier: 'ghost-archive-1', title: 'Archived ghost reports', description: 'A collection of documented haunting accounts.' }];
+      return Response.json({ response: { docs } });
+    }
     assert.equal(address.hostname, 'commons.wikimedia.org');
     if (options.useImageFallback && address.searchParams.get('gsrsearch').includes('filetype:bitmap')) {
       return Response.json({ query: { pages: [] } });
@@ -184,4 +195,37 @@ test('brief style does not force the "Did you know?" trivia opening', async () =
     assert.ok(brief.hook && !brief.hook.startsWith('Did you know?'), `hook should not start with Did you know?, got: ${brief.hook}`);
     assert.ok(brief.script && !brief.script.startsWith('Did you know?'), `script should not start with Did you know?, got: ${brief.script}`);
   }
+});
+
+test('research searches community and archive sources and includes them as evidence', async () => {
+  const { request, requests } = fixture({
+    community: [{ title: 'A haunted house sighting', selftext: 'I saw a figure in the hallway at 3am.', permalink: '/r/Paranormal/comments/abc/a_haunted_house_sighting/' }],
+    archive: [{ identifier: 'ghost-archive-1', title: 'Archived ghost reports', description: 'A collection of documented haunting accounts.' }],
+  });
+  const result = await runHistoryResearch({
+    body: { prompt: 'Ghost sightings in old houses', topics: ['hauntings'], style: 'brief' },
+    apiKey: 'test-key', endpoint, request,
+  });
+  assert.equal(result.status, 200);
+  // The drafting call receives the merged source list; community + archive must be present.
+  const draftingSources = requests[1].sources;
+  assert.ok(draftingSources.some((s) => s.url.includes('reddit.com')), 'a Reddit community source should be included');
+  assert.ok(draftingSources.some((s) => s.url.includes('archive.org')), 'an archive source should be included');
+  assert.ok(draftingSources.some((s) => s.url.includes('wikipedia.org')), 'the Wikipedia source should still be present');
+});
+
+test('research degrades gracefully when community and archive sources are blocked', async () => {
+  // Reddit/archive returning 403 must not fail the research; the engine falls
+  // back to Wikipedia + Crossref and still produces briefs.
+  const { request, requests } = fixture({ communityBlock: true, archiveBlock: true });
+  const result = await runHistoryResearch({
+    body: { prompt: 'Ghost sightings in old houses', topics: ['hauntings'], style: 'brief' },
+    apiKey: 'test-key', endpoint, request,
+  });
+  assert.equal(result.status, 200);
+  assert.ok(result.briefs.length > 0);
+  const draftingSources = requests[1].sources;
+  assert.ok(!draftingSources.some((s) => s.url.includes('reddit.com')), 'no Reddit source when blocked');
+  assert.ok(!draftingSources.some((s) => s.url.includes('archive.org')), 'no archive source when blocked');
+  assert.ok(draftingSources.some((s) => s.url.includes('wikipedia.org')), 'Wikipedia source still present');
 });
