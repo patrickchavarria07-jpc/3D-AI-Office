@@ -72,10 +72,26 @@ async function draftJSON(request, endpoint, apiKey, instruction, input) {
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: instruction }] },
       contents: [{ role: 'user', parts: [{ text: JSON.stringify(input) }] }],
-      generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 3500 },
+      // MINIMAL thinking + a moderate output budget keep the request light enough
+      // to avoid 503 capacity errors (the chat path uses the same config and works).
+      generationConfig: {
+        responseMimeType: 'application/json',
+        maxOutputTokens: 2000,
+        thinkingConfig: { thinkingLevel: 'MINIMAL' },
+      },
     }),
   });
-  if (!response.ok) throw new Error('Gemini request failed', { cause: response.status });
+  if (!response.ok) {
+    // Capture Google's own explanation so the surfaced error is actionable.
+    let detail = '';
+    try {
+      const errBody = await response.json();
+      detail = errBody?.error?.message ? `: ${errBody.error.message}` : '';
+    } catch {
+      // Non-JSON error body — fall through with just the status.
+    }
+    throw new Error(`Gemini request failed${detail}`, { cause: response.status });
+  }
   const result = await response.json();
   const text = result.candidates?.[0]?.content?.parts?.filter((part) => !part.thought)
     .map((part) => part.text ?? '').join('') ?? '';
@@ -269,7 +285,9 @@ export async function runHistoryResearch({ body, apiKey, endpoint, request }) {
       return { status: 502, error: 'Gemini returned a response that could not be read as JSON. Retry the research task.' };
     }
     if (Number.isInteger(error.cause)) {
-      return { status: 502, error: `Gemini rejected the research request (HTTP ${error.cause}). Check your model access and quota, then retry.` };
+      const detail = (error.message && error.message !== 'Gemini request failed')
+        ? ` (${error.message})` : '';
+      return { status: 502, error: `Gemini rejected the research request (HTTP ${error.cause})${detail}. Check your model access and quota, then retry.` };
     }
     return { status: 502, error: `Research could not finish: ${error?.message || 'an unexpected error'}. Check your connection and retry.` };
   }
