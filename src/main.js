@@ -291,12 +291,13 @@ try {
       advanceTasks((day - 1) * dayMinutes + minuteOfDay);
       // Automatic morning standup: once per office day at the start of the
       // morning, gather idle agents at the meeting table if any are free.
+      // Ambiguous by design — agents walk over and report, but the camera
+      // stays put so the office stays visible. The manual "Hold a sync"
+      // button is what moves the camera in to watch.
       if (minuteOfDay >= 540 && minuteOfDay < 545 && day !== lastSyncDay) {
         lastSyncDay = day;
         if (agents.some((agent) => agent.status === 'Idle')) {
           office?.startSync();
-          office?.focus('meeting');
-          view = 'meeting';
           render();
         }
       }
