@@ -3,6 +3,7 @@ export const queueSections = [
   { status: 'in_progress', label: 'In progress' },
   { status: 'queued', label: 'Queued' },
   { status: 'failed', label: 'Failed' },
+  { status: 'cancelled', label: 'Cancelled' },
   { status: 'done', label: 'Completed' },
 ];
 

@@ -76,15 +76,42 @@ saveAgents(agents);
 function startTask(task) {
   if (!task) return;
   if (isVideoTask(task) && tasks.some((other) => other.status === 'in_progress' && isVideoTask(other))) return;
+  const backend = resolveBackend(task);
+  // Rendering needs an approved research brief to run. Fail fast with a clear
+  // message instead of assigning a bot that has nothing to work on.
+  if (backend?.id === 'render' && !task.parentId) {
+    updateTask(tasks, task.id, {
+      status: 'failed', assigneeId: null, progress: 0,
+      artifacts: { ...task.artifacts, error: 'Rendering needs an approved research brief first. Plan a research task, approve the brief, then make the video.' },
+    });
+    saveTaskChanges();
+    return;
+  }
   if (task.status === 'failed' && runsOnServer(task)) updateTask(tasks, task.id, { status: 'queued' });
   const agent = agents.find((agent) => canAssignTask(task, agent, tasks));
   if (!agent || !assignTask(task.id, agent.id, tasks, agents)) return;
   if (runsOnServer(task)) {
     delete task.artifacts.error;
-    const backend = resolveBackend(task);
     if (backend?.id === 'research') void runResearch(task);
     else if (backend?.id === 'render' && task.parentId) void runVideo(task);
   }
+}
+
+// Stop a queued or in-progress task: abort any server run, release the bot,
+// and mark the task cancelled so it can be removed. This un-sticks a bot that
+// was assigned to a task with nothing to do.
+function cancelTask(id) {
+  const task = getTask(tasks, id);
+  if (!task || !['queued', 'in_progress'].includes(task.status)) return;
+  taskRuns.get(task.id)?.abort();
+  taskRuns.delete(task.id);
+  const agent = agents.find((agent) => agent.task === task.id);
+  if (agent) {
+    if (agentHasActiveTask(agent, tasks)) agent.status = 'Idle';
+    agent.task = '';
+  }
+  updateTask(tasks, id, { status: 'cancelled', assigneeId: null, progress: 0, artifacts: { ...task.artifacts, error: undefined } });
+  saveTaskChanges();
 }
 
 const ui = createUI({
@@ -202,6 +229,9 @@ const ui = createUI({
   startTask(id) {
     startTask(getTask(tasks, id));
     saveTaskChanges();
+  },
+  cancelTask(id) {
+    cancelTask(id);
   },
   removeTask(id) {
     const task = getTask(tasks, id);

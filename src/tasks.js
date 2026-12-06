@@ -21,6 +21,7 @@ export const taskStatuses = {
   needs_review: { label: 'Needs review', color: 'review' },
   done: { label: 'Done', color: 'working' },
   failed: { label: 'Failed', color: 'failed' },
+  cancelled: { label: 'Cancelled', color: 'failed' },
 };
 
 const storageKey = '3d-ai-office.tasks.v1';

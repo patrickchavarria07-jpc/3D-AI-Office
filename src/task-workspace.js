@@ -139,7 +139,7 @@ function videoContent({ mediaId, credits = [] }) {
   return content;
 }
 
-export function createTaskWorkspace({ startTask, reviewTask, openVideo, findMoreImages, removeTask, editBrief }) {
+export function createTaskWorkspace({ startTask, reviewTask, openVideo, findMoreImages, removeTask, editBrief, cancelTask }) {
   const workspace = document.querySelector('.workspace');
   const header = document.querySelector('.topbar');
   const scenePanel = document.querySelector('.viewport');
@@ -316,6 +316,10 @@ export function createTaskWorkspace({ startTask, reviewTask, openVideo, findMore
     }, 'quiet-button');
   }
 
+  function cancelButton(task) {
+    return taskButton('Cancel', () => cancelTask?.(task.id), 'secondary');
+  }
+
   function createCard(task) {
     const card = node('li', 'queue-card');
     card.dataset.taskId = task.id;
@@ -340,6 +344,7 @@ export function createTaskWorkspace({ startTask, reviewTask, openVideo, findMore
     if (task.status === 'queued' || (task.status === 'failed' && (isHistoryTask(task) || isVideoTask(task)))) {
       actions.append(startButton(task));
     }
+    if (task.status === 'in_progress' || task.status === 'queued') actions.append(cancelButton(task));
     if (canRemoveTask(task, taskList)) actions.append(removeButton(task));
     card.append(actions);
     return card;
@@ -396,6 +401,7 @@ export function createTaskWorkspace({ startTask, reviewTask, openVideo, findMore
     } else if (task.status === 'queued' || (task.status === 'failed' && (isHistoryTask(task) || isVideoTask(task)))) {
       actions.append(startButton(task));
     }
+    if (task.status === 'in_progress' || task.status === 'queued') actions.append(cancelButton(task));
     if (task.artifacts.kind === 'history-brief' && task.status === 'done') {
       actions.append(makeVideoButton(task));
       if (task.artifacts.workflow !== 'uap' && countShortsImages(task.artifacts.brief.visuals) < targetShortsImages) {
