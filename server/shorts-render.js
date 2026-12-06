@@ -139,7 +139,7 @@ const mapPoint = (lon, lat) => [Math.round(540 + lon * 2.55), Math.round(900 - l
 const coastline = land.map((ring) => ring.map(([lon, lat]) => mapPoint(lon / 10, lat / 10).join(' '))
   .join(' l '));
 
-function makeSubtitles(title, lines, timings, duration, scenes, closingIndex = -1, closingStart = 0, archiveVideo = false) {
+function makeSubtitles(title, lines, timings, duration, scenes, closingIndex = -1, closingStart = 0, archiveVideo = false, listicle = false) {
   const escape = (text) => text.replace(/[{}\\]/g, '').replace(/\s+/g, ' ').trim();
   const event = (layer, start, end, style, text) =>
     `Dialogue: ${layer},${timestamp(start)},${timestamp(end)},${style},,0,0,0,,${text}`;
@@ -151,7 +151,14 @@ function makeSubtitles(title, lines, timings, duration, scenes, closingIndex = -
     events.push(event(3, start, end, 'Caption', escape(lines[i])));
     start = end;
   }
+  let listicleNumber = 0;
   for (const scene of scenes) {
+    // Listicle: each content scene gets a numbered badge so viewers track the count.
+    if (listicle && scene.kind !== 'closing') {
+      listicleNumber += 1;
+      events.push(event(2, scene.start, scene.end, 'Callout',
+        String.raw`{\\an8\\pos(150,180)\\fs96\\1c&HEFBF75&\\bord0}` + listicleNumber));
+    }
     if (scene.kind === 'source' || scene.kind === 'intro') {
       if (scene.kind === 'source') events.push(event(2, scene.start, scene.end, 'Callout', archiveVideo ? 'Public-domain archive footage' : 'Official source footage'));
       events.push(event(2, scene.start, scene.end, 'MapCredit', escape(scene.credit)));
@@ -217,6 +224,7 @@ export async function renderShort({ body, root, mediaId, signal, apiKey, request
   const { brief, narration, musicId } = body;
   const uap = brief?.kind === 'uap';
   const archiveVideo = brief?.kind === 'archive-video' && typeof brief?.footage?.media === 'string';
+  const listicle = brief?.format === 'listicle';
   if (typeof brief?.title !== 'string' || typeof brief.script !== 'string' ||
     !brief.script.trim() || (!uap && !Array.isArray(brief.visuals)) || brief.script.length > 1600) {
     throw new Error('The render needs an approved brief with a title, narration script, and visuals.');
@@ -364,7 +372,7 @@ export async function renderShort({ body, root, mediaId, signal, apiKey, request
     const subtitleClosingIndex = archiveVideo ? 0 : (uap ? setupCount : -1);
     const subtitleClosingStart = archiveVideo ? introSeconds : clipEnd;
     await writeFile(join(cwd, 'captions.ass'), makeSubtitles(brief.title.slice(0, 100), lines, timings, duration, scenes,
-      subtitleClosingIndex, subtitleClosingStart, archiveVideo));
+      subtitleClosingIndex, subtitleClosingStart, archiveVideo, listicle));
 
     const isFootage = (scene) => ['source', 'intro', 'replay', 'freeze'].includes(scene.kind);
     const inputs = scenes.flatMap((scene) => {
