@@ -3,7 +3,7 @@ import { loadTaskPresets, saveTaskPresets, taskTypes } from './tasks.js';
 import { backendChoices } from './backends.js';
 import { personalities, personalityFor } from './personalities.js';
 import { deskCapacity } from './layout.js';
-import { historyPrompt, uapPrompt } from './history-shorts.js';
+import { historyPrompt, uapPrompt, formatPresets } from './history-shorts.js';
 import { createTaskWorkspace } from './task-workspace.js';
 import { node, taskButton, taskChip } from './ui-elements.js';
 
@@ -111,6 +111,12 @@ export function createUI({ tasks, selectAgent, setStatus, addAgent, editAgent, r
   historyPreset.textContent = 'Weekly History Shorts';
   const uapPreset = option('uap');
   uapPreset.textContent = 'UFO/UAP Sightings';
+  const listiclePreset = option('listicle');
+  listiclePreset.textContent = 'Top 5 Listicle';
+  const comparisonPreset = option('comparison');
+  comparisonPreset.textContent = 'Comparison';
+  const timelinePreset = option('timeline');
+  timelinePreset.textContent = 'Timeline Story';
   function renderTaskTypes() {
     const backendOptions = backendChoices().map((backend) => {
       const entry = option(backend.id);
@@ -122,7 +128,7 @@ export function createUI({ tasks, selectAgent, setStatus, addAgent, editAgent, r
       entry.textContent = preset.title;
       return entry;
     });
-    taskForm.elements.type.replaceChildren(custom, historyPreset, uapPreset, ...backendOptions, ...saved);
+    taskForm.elements.type.replaceChildren(custom, historyPreset, uapPreset, listiclePreset, comparisonPreset, timelinePreset, ...backendOptions, ...saved);
   }
   renderTaskTypes();
   taskForm.elements.role.append(...Object.keys(roles).map(option));
@@ -131,7 +137,7 @@ export function createUI({ tasks, selectAgent, setStatus, addAgent, editAgent, r
   }
   function updateTaskForm() {
     const value = taskForm.elements.type.value;
-    const history = ['history', 'uap'].includes(value);
+    const history = ['history', 'uap', 'listicle', 'comparison', 'timeline'].includes(value);
     const uap = value === 'uap';
     taskForm.elements.focus.hidden = focusLabel.hidden = !history;
     focusLabel.textContent = uap ? 'Case focus (optional)' : 'Weekly focus (optional)';
@@ -144,13 +150,15 @@ export function createUI({ tasks, selectAgent, setStatus, addAgent, editAgent, r
   }
   taskForm.elements.type.addEventListener('change', () => {
     const builtIn = taskForm.elements.type.value;
-    const history = builtIn === 'history' || builtIn === 'uap';
+    const history = builtIn === 'history' || builtIn === 'uap' || Object.hasOwn(formatPresets, builtIn);
     const preset = selectedTaskPreset();
     taskForm.elements.title.setCustomValidity('');
     taskForm.elements.description.setCustomValidity('');
     if (history) {
-      taskForm.elements.title.value = builtIn === 'uap' ? uapPreset.textContent : historyPreset.textContent;
-      taskForm.elements.description.value = builtIn === 'uap' ? uapPrompt : historyPrompt;
+      const formatPreset = builtIn === 'uap' ? null : formatPresets[builtIn];
+      taskForm.elements.title.value = builtIn === 'uap' ? uapPreset.textContent
+        : formatPreset ? `${formatPreset.format === 'listicle' ? 'Top 5' : formatPreset.format === 'comparison' ? 'Comparison' : formatPreset.format === 'timeline' ? 'Timeline' : 'Weekly History'} Shorts` : historyPreset.textContent;
+      taskForm.elements.description.value = builtIn === 'uap' ? uapPrompt : (formatPreset ? formatPreset.prompt : historyPrompt);
     } else if (preset) {
       taskForm.elements.title.value = preset.title;
       taskForm.elements.description.value = preset.description;
@@ -195,7 +203,7 @@ export function createUI({ tasks, selectAgent, setStatus, addAgent, editAgent, r
       taskForm.reportValidity();
       return;
     }
-    if (['history', 'uap'].includes(values.type)) {
+    if (['history', 'uap', 'listicle', 'comparison', 'timeline'].includes(values.type)) {
       if (values.focus.trim()) values.description = `${values.description.trim().slice(0, 1810)}\n\nFocus: ${values.focus.trim()}`;
     }
     const preset = selectedTaskPreset();
@@ -209,7 +217,7 @@ export function createUI({ tasks, selectAgent, setStatus, addAgent, editAgent, r
       values.fields = plannedFields;
     }
     values.attachments = pendingAttachments;
-    const savePreset = !['history', 'uap'].includes(values.type);
+    const savePreset = !['history', 'uap', 'listicle', 'comparison', 'timeline'].includes(values.type);
     const task = addTask(values);
     if (task && savePreset && !savedPresets.some((preset) =>
       preset.title === task.title && preset.description === task.description && preset.role === task.role)) {

@@ -61,6 +61,7 @@ function readBrief(value, minimumImages = minimumShortsImages) {
     (hasVideo ? false : countShortsImages(visuals) < minimumImages)) return null;
   const brief = { title, topic, hook, script, shots, sources, visuals, uncertainty: field(value.uncertainty, 500),
     question: field(value.question, 180), takeaway: field(value.takeaway, 250),
+    format: ['listicle', 'comparison', 'timeline'].includes(value?.format) ? value.format : 'standard',
     ...(hasVideo ? { kind: 'archive-video', footage } : {}) };
   const storyboard = hasVideo ? [] : readStoryboard({ ...brief, storyboard: value.storyboard });
   return storyboard.length ? { ...brief, storyboard } : brief;
@@ -289,6 +290,8 @@ export async function runHistoryResearch({ body, apiKey, endpoint, request }) {
   // "did-you-know" keeps the trivia/fun-fact framing; "brief" writes a
   // structured brief for the subject. Default to "brief" for any prompt.
   const style = body.style === 'did-you-know' ? 'did-you-know' : 'brief';
+  // Video format steers the brief structure and render layout.
+  const format = ['listicle', 'comparison', 'timeline'].includes(body.format) ? body.format : 'standard';
   if (!prompt || Boolean(previous) !== Boolean(feedback)) {
     return { status: 400, error: 'Provide a research prompt or a complete brief and revision notes.' };
   }
@@ -353,6 +356,15 @@ export async function runHistoryResearch({ body, apiKey, endpoint, request }) {
           'Return one JSON object with title, hook (a one-sentence hook for the subject), script (a 30–45 second narration about the subject), shots (array of strings),',
           'Write an original script in your own words that fits the subject. Do not force a trivia framing. Use sources to verify facts. Do not copy or closely paraphrase articles, existing videos, or transcripts.',
         ]),
+        ...(format === 'listicle' ? [
+          'Write the script as a numbered list: “1) …” through “5) …”. Each numbered item is one clear sentence with its own visual beat, and put the item number in each beat callout.',
+        ] : []),
+        ...(format === 'comparison' ? [
+          'Structure the script as a comparison of two sides. Include at least one comparison storyboard graphic with two entries (a label and detail for each side).',
+        ] : []),
+        ...(format === 'timeline' ? [
+          'Structure the script as a chronological story. Include at least one timeline storyboard graphic with two or three chronological entries.',
+        ] : []),
         ...(footage ? ["A public-domain archive video clip is provided for this brief. Do not include a storyboard or image indexes; write the script to play over the clip."] : []),
         'Supply question (one specific question this episode answers) and takeaway (what the viewer learns beyond the source material). Make the story answer that question.',
         'uncertainty (string), sourceIndexes and visualIndexes (arrays of zero-based indexes into the supplied lists).',
@@ -384,6 +396,7 @@ export async function runHistoryResearch({ body, apiKey, endpoint, request }) {
         topic, sources: addImages && previous ? previous.sources : pick(sources, draft.sourceIndexes),
         visuals: selectedVisuals,
         footage,
+        format,
       });
       if (!brief) {
         skipped.draft++;

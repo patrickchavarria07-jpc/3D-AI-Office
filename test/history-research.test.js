@@ -269,3 +269,46 @@ test('research falls back to a still-image brief when no archive video is found'
   assert.ok(result.briefs.length > 0);
   assert.ok(result.briefs.every((brief) => brief.kind !== 'archive-video'));
 });
+
+test('research applies the listicle format to the drafting instruction and brief', async () => {
+  const { request, instructions } = fixture({ draft: { script: '1) First item. 2) Second item.', hook: 'Top 5 list.' } });
+  const result = await runHistoryResearch({
+    body: { prompt: 'Top 5 mysterious places', topics: ['mysteries'], style: 'brief', format: 'listicle' },
+    apiKey: 'test-key', endpoint, request,
+  });
+  assert.equal(result.status, 200);
+  // The drafting instruction must tell the model to write a numbered list.
+  assert.ok(instructions[1].includes('numbered list'), 'listicle drafting instruction should mention a numbered list');
+  assert.ok(result.briefs.some((brief) => brief.format === 'listicle'), 'brief should carry the listicle format');
+});
+
+test('research applies the comparison format to the drafting instruction', async () => {
+  const { request, instructions } = fixture({ draft: { script: 'Comparing two sides.', hook: 'Two sides compared.' } });
+  const result = await runHistoryResearch({
+    body: { prompt: 'Cats versus dogs', topics: ['pets'], style: 'brief', format: 'comparison' },
+    apiKey: 'test-key', endpoint, request,
+  });
+  assert.equal(result.status, 200);
+  assert.ok(instructions[1].includes('comparison of two sides'), 'comparison drafting instruction should mention two sides');
+  assert.ok(result.briefs.some((brief) => brief.format === 'comparison'));
+});
+
+test('research applies the timeline format and defaults unknown formats to standard', async () => {
+  const { request, instructions } = fixture({ draft: { script: 'First event, then the next.', hook: 'A story in order.' } });
+  const result = await runHistoryResearch({
+    body: { prompt: 'The fall of Rome', topics: ['rome'], style: 'brief', format: 'timeline' },
+    apiKey: 'test-key', endpoint, request,
+  });
+  assert.equal(result.status, 200);
+  assert.ok(instructions[1].includes('chronological story'), 'timeline drafting instruction should mention chronology');
+  assert.ok(result.briefs.some((brief) => brief.format === 'timeline'));
+
+  const { request: req2, instructions: instr2 } = fixture({ draft: { script: 'A plain narration.', hook: 'A hook.' } });
+  const standard = await runHistoryResearch({
+    body: { prompt: 'Some subject', topics: ['subject'], style: 'brief', format: 'nonsense' },
+    apiKey: 'test-key', endpoint, request: req2,
+  });
+  assert.equal(standard.status, 200);
+  assert.ok(!instr2[1].includes('numbered list'));
+  assert.ok(standard.briefs.every((brief) => brief.format === 'standard'));
+});

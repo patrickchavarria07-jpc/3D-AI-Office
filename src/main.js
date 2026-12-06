@@ -6,7 +6,7 @@ import {
 } from './state.js';
 import { loadTasks, saveTasks, taskRole, taskTypes } from './tasks.js';
 import { backendRunsOnServer, resolveBackend } from './backends.js';
-import { countShortsImages, isHistoryTask, isVideoTask, targetShortsImages } from './history-shorts.js';
+import { countShortsImages, isHistoryTask, isVideoTask, targetShortsImages, formatPresets } from './history-shorts.js';
 import { highlightRegion, replayPlan } from './shorts-edits.js';
 import { createUI } from './ui.js';
 import { createChatUI } from './chat.js';
@@ -163,7 +163,7 @@ const ui = createUI({
     saveTaskChanges();
   },
   addTask(values) {
-    const history = ['history', 'uap'].includes(values.type);
+    const history = ['history', 'uap', 'listicle', 'comparison', 'timeline'].includes(values.type);
     const typeOk = Object.hasOwn(taskTypes, values.type);
     const customOk = values.type === 'custom' && Object.hasOwn(roles, values.role);
     if (!history && !typeOk && !customOk) return;
@@ -173,8 +173,12 @@ const ui = createUI({
       type: history ? 'research' : values.type,
       backend: history ? 'research' : values.backend,
     });
-    if (history) task.artifacts = { kind: 'history-batch', workflow: values.type, style: 'did-you-know' };
-    else if (plannedResearch) task.artifacts = { kind: 'history-batch', workflow: values.fields.workflow, style: values.fields.style };
+    if (history) {
+      const preset = values.type === 'uap' ? null : formatPresets[values.type];
+      task.artifacts = preset
+        ? { kind: 'history-batch', workflow: preset.workflow, style: preset.style, format: preset.format }
+        : { kind: 'history-batch', workflow: values.type, style: 'did-you-know' };
+    } else if (plannedResearch) task.artifacts = { kind: 'history-batch', workflow: values.fields.workflow, style: values.fields.style, format: values.fields.format };
     startTask(task);
     saveTaskChanges();
     return task;
@@ -402,14 +406,14 @@ function advanceTasks(minute) {
 async function runResearch(task) {
   const controller = new AbortController();
   taskRuns.set(task.id, controller);
-  const { brief: previous, feedback, addImages, pending, attemptedTopics, workflow } = task.artifacts;
+  const { brief: previous, feedback, addImages, pending, attemptedTopics, workflow, format } = task.artifacts;
   const topics = tasks.filter((other) => other.id !== task.id && other.artifacts.brief)
     .map((other) => other.artifacts.brief.topic);
   try {
     const response = await fetch(workflow === 'uap' ? '/api/gemini/uap-research' : '/api/gemini/history-research', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt: task.description, topics, previous, feedback, addImages, pending, attemptedTopics, style: task.artifacts.style }),
+      body: JSON.stringify({ prompt: task.description, topics, previous, feedback, addImages, pending, attemptedTopics, style: task.artifacts.style, format: task.artifacts.format }),
       signal: controller.signal,
     });
     const result = await response.json();
@@ -427,10 +431,10 @@ async function runResearch(task) {
         });
         updateTask(tasks, child.id, {
           status: 'needs_review', progress: 100, assigneeId: task.assigneeId,
-          artifacts: { kind: 'history-brief', brief, workflow },
+          artifacts: { kind: 'history-brief', brief, workflow, format },
         });
       }
-      updateTask(tasks, task.id, { status: 'done', progress: 100, artifacts: { kind: 'history-batch', workflow } });
+      updateTask(tasks, task.id, { status: 'done', progress: 100, artifacts: { kind: 'history-batch', workflow, format } });
       if (agent) agent.status = 'Idle';
     } else {
       const [brief] = result.briefs;

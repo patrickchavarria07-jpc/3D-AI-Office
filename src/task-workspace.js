@@ -15,7 +15,9 @@ function taskMetadata(task, agents) {
     (task.assigneeId ? 'Removed agent' : 'Unassigned');
   const label = task.artifacts.workflow === 'uap' ? 'Official UAP footage' : task.artifacts.kind === 'history-batch' ? 'Weekly research' :
     task.artifacts.kind === 'history-brief' ? 'Research brief' : taskTypes[task.type];
-  return [name, label, taskRole(task), task.artifacts.video && `${Math.round(task.artifacts.video.duration)} sec`]
+  const formatLabel = task.artifacts.format && task.artifacts.format !== 'standard' ?
+    { listicle: 'Top 5 listicle', comparison: 'Comparison', timeline: 'Timeline' }[task.artifacts.format] : '';
+  return [name, label, formatLabel, taskRole(task), task.artifacts.video && `${Math.round(task.artifacts.video.duration)} sec`]
     .filter(Boolean).join(' · ');
 }
 
@@ -38,6 +40,10 @@ function sourceLinks(items) {
 
 function briefContent(brief, save) {
   const content = node('div', 'history-brief');
+  if (brief.format && brief.format !== 'standard' && brief.kind !== 'uap') {
+    const formatNames = { listicle: 'Top 5 listicle', comparison: 'Comparison', timeline: 'Timeline story' };
+    content.append(node('h3', '', 'Format'), node('p', 'task-meta', formatNames[brief.format] ?? brief.format));
+  }
   if (brief.question) content.append(node('h3', '', 'Episode question'), node('p', '', brief.question));
   if (brief.takeaway) content.append(node('h3', '', 'Viewer takeaway'), node('p', '', brief.takeaway));
   if (brief.kind === 'uap') {
