@@ -165,3 +165,23 @@ test('the workflow guard also applies to invalid drafts', async () => {
   assert.equal(result.status, 422);
   assert.equal(result.template.fields.workflow, 'history');
 });
+
+test('a cryptid or bigfoot prompt stays on the history workflow', async () => {
+  // "sightings" must not trigger the UAP flow, and the subject stays cryptid/bigfoot.
+  const request = mockRequest({
+    title: 'Cryptid sightings short',
+    description: 'Research cryptid and bigfoot sightings for a short.',
+    backend: 'research',
+    role: 'Research',
+    fields: { workflow: 'uap' },
+    confidence: 'medium',
+  });
+  const result = await runPlanner({
+    ...base,
+    body: { prompt: 'Look for cryptid or bigfoot sightings, gather their information, and prepare a structured brief for a YouTube short.' },
+    request,
+  });
+  assert.equal(result.status, 200);
+  assert.equal(result.template.backend, 'research');
+  assert.equal(result.template.fields.workflow, 'history');
+});
