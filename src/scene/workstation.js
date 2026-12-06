@@ -321,24 +321,58 @@ export function createWorkstation(parent, agent, index, { group, accent, screenT
       speech.visible = Boolean(line);
       if (line && line !== previousLine) {
         speech.material.map?.dispose();
-        speech.material.map = textTexture(448, 108, (ctx) => {
-          ctx.fillStyle = '#e3eeec';
-          ctx.roundRect(4, 4, 440, 87, 21);
-          ctx.fill();
-          ctx.beginPath();
-          ctx.moveTo(203, 89);
-          ctx.lineTo(224, 106);
-          ctx.lineTo(245, 89);
-          ctx.fill();
-          ctx.fillStyle = '#233630';
-          ctx.font = '700 39px sans-serif';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(line, 224, 49, 414);
-        });
+        speech.material.map = speechTexture(line);
+        // Keep the bubble's width and tail position fixed; grow it upward for
+        // lines that wrap.
+        const { height } = speech.material.map.image;
+        speech.scale.set(2.17, 2.17 * height / 448, 1);
+        speech.position.y = 2.65 + (speech.scale.y - 0.53) / 2;
         speech.material.needsUpdate = true;
       }
       previousLine = line;
     },
   };
+}
+
+// Word-wrap a speech line into at most three rows that fit the bubble.
+function wrapSpeech(ctx, line, maxWidth) {
+  const rows = [];
+  let row = '';
+  for (const word of line.split(/\s+/)) {
+    const next = row ? `${row} ${word}` : word;
+    if (row && ctx.measureText(next).width > maxWidth) {
+      rows.push(row);
+      row = word;
+    } else {
+      row = next;
+    }
+  }
+  if (row) rows.push(row);
+  if (rows.length <= 3) return rows;
+  return [...rows.slice(0, 2), rows.slice(2).join(' ')];
+}
+
+function speechTexture(line) {
+  const width = 448;
+  const font = '700 36px sans-serif';
+  const measure = document.createElement('canvas').getContext('2d');
+  measure.font = font;
+  const rows = wrapSpeech(measure, line, 404);
+  const rowHeight = 42;
+  const bubble = 30 + rows.length * rowHeight;
+  return textTexture(width, bubble + 21, (ctx) => {
+    ctx.fillStyle = '#e3eeec';
+    ctx.roundRect(4, 4, 440, bubble - 4, 21);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(203, bubble - 2);
+    ctx.lineTo(224, bubble + 15);
+    ctx.lineTo(245, bubble - 2);
+    ctx.fill();
+    ctx.fillStyle = '#233630';
+    ctx.font = font;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    rows.forEach((text, index) => ctx.fillText(text, 224, 4 + 15 + rowHeight * (index + 0.5), 414));
+  });
 }

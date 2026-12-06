@@ -45,10 +45,39 @@ export const personalities = {
       'Checking the seams before I call this done.',
       'Almost there. Just tying off the loose ends.',
     ],
+    // Sync standup dialogue. Placeholders are filled with teammates' names:
+    // {next} the next speaker, {prev} the previous speaker, {target} the
+    // teammate being addressed, {all} everyone else at the table.
+    syncOpen: [
+      'Quick sync. Short updates. {next}, go ahead.',
+      'Morning. Let’s keep this tight. {next}, you first.',
+      'Alright, round the table. {next}, start us off.',
+    ],
     sync: [
       'On the prototype build. It’s close to ready.',
       'Wrapping up the wiring. Nothing blocking left.',
       'The build is holding up. I’ll flag anything odd.',
+      'Thanks, {prev}. I refactored the loader. Fewer moving parts now.',
+      'Same as {prev}, mostly. Steady progress, no surprises.',
+      'Fixed two bugs, found one more. Net progress. {next}?',
+      'Cleaning up yesterday’s shortcuts. Future me says thanks.',
+      'Build’s green. {next}, that’s your cue.',
+    ],
+    syncReact: [
+      '{target}, send me the edge cases. I’ll patch them.',
+      '{target}, I can wire that in after lunch.',
+      'Nice work, {target}. Shout if you need a hand.',
+      '{target}, I can pair with you on that later.',
+    ],
+    syncReply: [
+      'Deal, {target}. Let’s sync up after this.',
+      'Thanks, {target}. I’ll ping you.',
+      'Appreciated, {target}. I’ll take it.',
+    ],
+    syncClose: [
+      'That’s everyone. Thanks, {all}. Back to it.',
+      'Good sync. {all}, shout if anything blocks you.',
+      'Done. Short and useful. Nice work, {all}.',
     ],
     complete: [
       'Done. It’s ready whenever you want to look.',
@@ -95,10 +124,36 @@ export const personalities = {
       'Cross-checking the sources before I commit to it.',
       'The picture’s coming together. A few gaps left to fill.',
     ],
+    syncOpen: [
+      'Morning, everyone! Let’s hear what’s new. {next}, want to start?',
+      'Hi all. Quick check-in. {next}, how’s it going?',
+      'Okay, sync time. {next}, you’re up first.',
+    ],
     sync: [
       'I’m deep in the research on this one. Good leads so far.',
       'Still gathering sources. The story is shaping up.',
       'I’ve got the core of it. A couple of details to verify.',
+      'Thanks, {prev}. I found an archive that changes the angle a bit.',
+      'Building on what {prev} said, the feedback points the same way.',
+      'Three new interviews in the library. {next}, they might help you.',
+      'Fact-checking dates today. One source disagrees with the rest.',
+      'I sorted the visitor notes. {next}, want to go next?',
+    ],
+    syncReact: [
+      '{target}, I have notes that might help with that.',
+      'Ooh, {target}, I’d love to see that when it’s ready.',
+      '{target}, visitors asked about that exact thing last week.',
+      '{target}, want me to dig up some sources for that?',
+    ],
+    syncReply: [
+      'Thanks, {target}! Let’s talk after this.',
+      'That would help, {target}. Thank you.',
+      'Lovely, {target}. I’ll find you later.',
+    ],
+    syncClose: [
+      'Lovely. Thanks, {all}. I learned a lot.',
+      'Great updates, {all}. Let’s check in again later.',
+      'That’s the round. Thanks for sharing, {all}.',
     ],
     complete: [
       'The research is done. I think you’ll like how it turned out.',
@@ -145,10 +200,36 @@ export const personalities = {
       'Trying the obvious first. Then the awkward parts.',
       'Checking the corners most people skip.',
     ],
+    syncOpen: [
+      'Let’s go through it in order. {next}, you start.',
+      'Sync. Updates and blockers, please. {next}?',
+      'Okay, checklist time. {next}, what have you got?',
+    ],
     sync: [
       'I’m running checks on the latest build. Nothing broken yet.',
       'Testing the rough edges. I’ll flag anything I find.',
       'Halfway through the checklist. So far it holds up.',
+      'Thanks, {prev}. I’ll test that change before lunch.',
+      '{prev}, I found a bug in your last change. Small one.',
+      'Retested yesterday’s fixes. All three hold. {next}, go.',
+      'Writing new checks for the demo. Better now than Friday.',
+      'No new failures. Suspicious, but I’ll take it.',
+    ],
+    syncReact: [
+      '{target}, send it my way before it ships.',
+      '{target}, I’ll add that to the checklist.',
+      '{target}, want me to run it on a slow connection?',
+      'Solid, {target}. I’ll give it a once-over later.',
+    ],
+    syncReply: [
+      'Fair enough, {target}. Let’s go over it later.',
+      'Thanks, {target}. I’ll take you up on that.',
+      'Noted, {target}. Appreciated.',
+    ],
+    syncClose: [
+      'That covers it. Thanks, {all}. No surprises, please.',
+      'Checklist done. Good work, {all}.',
+      'Nothing blocking. Thanks, {all}. Back to work.',
     ],
     complete: [
       'Checked it twice. It holds up.',
@@ -196,10 +277,36 @@ export const personalities = {
       'Refining the look. Small changes, big difference.',
       'Laying out the pieces. Almost ready to show.',
     ],
+    syncOpen: [
+      'Hi, team! Quick round of updates. {next}, kick us off?',
+      'Morning! Let’s see what everyone’s making. {next}, go!',
+      'Sync time! {next}, show us what you’ve got.',
+    ],
     sync: [
       'I’m on the design for this. Trying a fresh direction.',
       'Sketching out the layout. It’s coming together.',
       'Working on the look and feel. Almost there.',
+      'Love that, {prev}! I’ll fold it into the mockups.',
+      'New colors are pinned on the board. {next}, take a look later.',
+      'Simplified the main screen. Fewer buttons, happier people.',
+      'Thanks, {prev}. That feedback made the layout click.',
+      'Two sketches done, one to go. {next}, your turn!',
+    ],
+    syncReact: [
+      '{target}, can I sketch something for that?',
+      '{target}, that would look great on the demo board.',
+      'Oh nice, {target}! Let’s pair on it this afternoon.',
+      '{target}, I have an icon that would fit perfectly.',
+    ],
+    syncReply: [
+      'I’d love that, {target}!',
+      'Yes! Let’s do it, {target}.',
+      'Thanks, {target}! You’re the best.',
+    ],
+    syncClose: [
+      'Great sync! Thanks, {all}. Go make cool stuff.',
+      'Love it. Thanks, {all}!',
+      'That’s a wrap. Nice work, {all}!',
     ],
     complete: [
       'Done. I’m happy with how it turned out.',
@@ -256,12 +363,77 @@ export function workLineFor(agent, tick = 0) {
   return lines[(seed + Math.floor(tick)) % lines.length];
 }
 
+const placeholder = /\{(\w+)\}/g;
+
+function fillLine(template, names) {
+  return template.replace(placeholder, (_, key) => names[key]);
+}
+
+function canFill(template, names) {
+  return [...template.matchAll(placeholder)].every(([, key]) => Boolean(names[key]));
+}
+
+// "Iris", "Iris and Pixel", or "Iris, Vector, and Pixel".
+export function listNames(names) {
+  if (names.length < 3) return names.join(' and ');
+  return `${names.slice(0, -1).join(', ')}, and ${names.at(-1)}`;
+}
+
 // A line an agent says at a sync standup, keyed by their turn in the meeting.
-export function syncLineFor(agent, turn = 0) {
-  const lines = personalityFor(agent).sync ?? [];
+// Only lines whose name placeholders can be filled from `names` are used.
+export function syncLineFor(agent, turn = 0, names = {}) {
+  const lines = (personalityFor(agent).sync ?? []).filter((line) => canFill(line, names));
   if (!lines.length) return '';
   const seed = String(agent.id).split('').reduce((sum, char) => sum + char.charCodeAt(0), 0);
-  return lines[(seed + turn) % lines.length];
+  return fillLine(lines[(seed + turn) % lines.length], names);
+}
+
+// Script a whole sync standup as a conversation that addresses teammates by
+// name: the host opens and hands off, everyone gives an update, a teammate or
+// two react to each other, and the host wraps up. Returns [{ speaker, line }].
+export function buildSyncScript(speakers, random = Math.random) {
+  const used = new Set();
+  const pick = (agent, kind, names) => {
+    const lines = (personalityFor(agent)[kind] ?? []).filter((line) => canFill(line, names));
+    const fresh = lines.filter((line) => !used.has(line));
+    const pool = fresh.length ? fresh : lines;
+    if (!pool.length) return '';
+    const template = pool[Math.floor(random() * pool.length)];
+    used.add(template);
+    return fillLine(template, names);
+  };
+  const [host, ...rest] = speakers;
+  if (!host) return [];
+  if (!rest.length) return [{ speaker: host, line: pick(host, 'sync', {}) }];
+  const script = [];
+  const say = (speaker, kind, names) => {
+    const line = pick(speaker, kind, names);
+    if (line) script.push({ speaker, line });
+  };
+  say(host, 'syncOpen', { next: rest[0].name });
+  // The host only said hello, so the first update doesn't build on it.
+  rest.forEach((agent, index) => {
+    say(agent, 'sync', { prev: rest[index - 1]?.name, next: (rest[index + 1] ?? host).name });
+  });
+  say(host, 'sync', { prev: rest.at(-1).name });
+  const exchanges = 1 + Math.floor(random() * Math.min(2, rest.length));
+  const pairs = new Set();
+  for (let count = 0; count < exchanges; count++) {
+    // Don't let the same agent talk twice in a row, avoid repeating a pair,
+    // and prefer replies from someone other than the host, who closes.
+    const candidates = speakers.filter((agent) => agent !== script.at(-1)?.speaker);
+    const reactor = candidates[Math.floor(random() * candidates.length)];
+    const others = speakers.filter((agent) => agent !== reactor && !pairs.has(`${reactor.id}:${agent.id}`));
+    const preferred = others.filter((agent) => agent !== host);
+    const pool = preferred.length ? preferred : others;
+    if (!pool.length) break;
+    const target = pool[Math.floor(random() * pool.length)];
+    pairs.add(`${reactor.id}:${target.id}`).add(`${target.id}:${reactor.id}`);
+    say(reactor, 'syncReact', { target: target.name });
+    say(target, 'syncReply', { target: reactor.name });
+  }
+  say(host, 'syncClose', { all: listNames(rest.map((agent) => agent.name)) });
+  return script;
 }
 
 // A line an agent says when a task completes or needs review.

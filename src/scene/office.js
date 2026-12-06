@@ -7,7 +7,7 @@ import { breakRoom, createRoutine, planFurnitureRoutes } from './routine.js';
 import { createRoutineMemory } from './routine-memory.js';
 import { officeClock } from './office-clock.js';
 
-export function createOffice(container, { onPick, onNavigate, onActivity, onClock, furnitureLayout }) {
+export function createOffice(container, { onPick, onNavigate, onActivity, onClock, onSync, furnitureLayout }) {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
   renderer.shadowMap.enabled = true;
@@ -57,6 +57,7 @@ export function createOffice(container, { onPick, onNavigate, onActivity, onCloc
   let previousTime;
   let simulationTime = 0;
   let displayedMinute;
+  let syncActive = false;
 
   function followTarget(id) {
     const { x, z } = workstations.get(id).actor.position;
@@ -226,6 +227,12 @@ export function createOffice(container, { onPick, onNavigate, onActivity, onCloc
         onActivity(agent.id, activity.label);
       }
     }));
+    guard('sync', () => {
+      const active = routine.syncActive();
+      if (active === syncActive) return;
+      syncActive = active;
+      onSync?.(active);
+    });
     if (following) {
       const shift = followTarget(activeView.id).sub(targetBefore);
       if (transition) {

@@ -14,6 +14,7 @@ import { createChatUI } from './chat.js';
 import { deskCapacity } from './layout.js';
 import { dayMinutes, officeWeekday } from './scene/office-clock.js';
 import { createBuildUI } from './build-ui.js';
+import { createSyncScheduler } from './sync-schedule.js';
 import { loadFurniture } from './furniture.js';
 import { planFurnitureRoutes } from './scene/routine.js';
 
@@ -26,7 +27,7 @@ const taskRuns = new Map();
 // until their backends are built.
 const runsOnServer = (task) => backendRunsOnServer(task);
 let previousMinute;
-let lastSyncDay = 0;
+const syncScheduler = createSyncScheduler();
 let selectedId = null;
 let view = 'overview';
 let office;
@@ -275,6 +276,7 @@ const ui = createUI({
 
 const container = document.querySelector('#scene');
 const clockLabel = document.querySelector('#office-clock');
+const meetingButton = document.querySelector('[data-view="meeting"]');
 const savedFurniture = loadFurniture();
 const furnitureLayout = planFurnitureRoutes(savedFurniture) ? savedFurniture : {};
 try {
@@ -289,17 +291,13 @@ try {
       clockLabel.textContent = `Office day ${day} · ${officeWeekday(day)} ${hour % 12 || 12}:${minute} ${hour < 12 ? 'AM' : 'PM'}`;
       clockLabel.hidden = false;
       advanceTasks((day - 1) * dayMinutes + minuteOfDay);
-      // Automatic morning standup: once per office day at the start of the
-      // morning, gather idle agents at the meeting table if any are free.
-      if (minuteOfDay >= 540 && minuteOfDay < 545 && day !== lastSyncDay) {
-        lastSyncDay = day;
-        if (agents.some((agent) => agent.status === 'Idle')) {
-          office?.startSync();
-          office?.focus('meeting');
-          view = 'meeting';
-          render();
-        }
-      }
+      // Sync standups happen on their own at random times through the day.
+      // The camera stays put; the Meeting room button lights up instead.
+      if (syncScheduler.due(day, minuteOfDay) && !office?.startSync()) syncScheduler.retry(minuteOfDay);
+    },
+    onSync(active) {
+      meetingButton?.classList.toggle('live', active);
+      if (meetingButton) meetingButton.title = active ? 'A sync is happening in the meeting room' : '';
     },
     onNavigate() {
       if (view === null) return;
@@ -352,17 +350,6 @@ wallToggle.addEventListener('click', () => {
   const visible = wallToggle.getAttribute('aria-pressed') !== 'true';
   office?.setWallsVisible(visible);
   wallToggle.setAttribute('aria-pressed', String(visible));
-});
-
-const syncButton = document.querySelector('#hold-sync');
-syncButton.disabled = !office;
-syncButton.addEventListener('click', () => {
-  if (!office) return;
-  if (office.startSync()) {
-    office.focus('meeting');
-    view = 'meeting';
-    render();
-  }
 });
 
 function render() {

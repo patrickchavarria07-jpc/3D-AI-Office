@@ -127,9 +127,6 @@ h1, h2, h3, p { margin: 0; }
 .wall-toggle { background: #262d38; border: 1px solid #394355; border-radius: 6px; padding: 4px 8px; }
 .wall-toggle[aria-pressed="true"] { color: #dbffc0; border-color: #6b8755; background: #2f3b31; }
 .wall-toggle:hover { border-color: #86996e; }
-.sync-button { color: #cfe8ff; border-color: #3a5a78; }
-.sync-button:hover { border-color: #5f8bb8; background: #233140; }
-.sync-button:disabled { opacity: 0.45; cursor: not-allowed; }
 .presets {
   display: flex;
   gap: 3px;
@@ -151,6 +148,14 @@ h1, h2, h3, p { margin: 0; }
 }
 .presets button:hover { color: white; background: #252c38; }
 .presets button[aria-pressed="true"] { background: #2f3b31; border-color: #4d6049; color: #dbffc0; }
+/* A sync is in progress in the meeting room. */
+.presets button.live::after {
+  content: ''; display: inline-block; width: 7px; height: 7px; margin-left: 7px; vertical-align: 1px;
+  border-radius: 50%; background: #7fc8ff; box-shadow: 0 0 0 0 rgb(127 200 255 / 60%);
+  animation: sync-pulse 1.6s ease-out infinite;
+}
+@keyframes sync-pulse { to { box-shadow: 0 0 0 7px rgb(127 200 255 / 0%); } }
+@media (prefers-reduced-motion: reduce) { .presets button.live::after { animation: none; } }
 .view-footer {
   display: flex;
   flex-wrap: wrap;
