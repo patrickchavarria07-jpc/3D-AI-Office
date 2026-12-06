@@ -13,10 +13,12 @@ const draft = {
 
 function fixture(options = {}) {
   const requests = [];
+  const instructions = [];
   const request = async (url, init) => {
     const address = new URL(url);
     if (url === endpoint) {
       const payload = JSON.parse(init.body);
+      instructions.push(payload.systemInstruction?.parts?.[0]?.text ?? '');
       const input = JSON.parse(payload.contents[0].parts[0].text);
       requests.push(input);
       const output = input.sources ? { ...draft, ...options.draft } : ideas;
@@ -43,7 +45,7 @@ function fixture(options = {}) {
       }],
     })) } });
   };
-  return { requests, request };
+  return { requests, instructions, request };
 }
 
 test('weekly research skips archived topics and saves only source and visual records returned by the APIs', async () => {
@@ -59,6 +61,21 @@ test('weekly research skips archived topics and saves only source and visual rec
   assert.equal(result.briefs[0].script, 'Did you know? A test narration.');
   assert.equal(result.briefs[0].hook, 'Did you know? Here is the surprising part.');
   assert.equal(requests[1].sources[1].excerpt, 'Research evidence.');
+});
+
+test('idea generation is anchored to the user prompt subject', async () => {
+  const { request, instructions } = fixture();
+  await runHistoryResearch({
+    body: { prompt: 'ghost sighting videos and ghost folklore for a short' },
+    apiKey: 'test-key', endpoint, request,
+  });
+  // The first Gemini call generates candidate topics; its instruction must
+  // steer the model to explore the prompt subject, not unrelated history.
+  const ideasInstruction = instructions[0];
+  assert.ok(ideasInstruction.includes('prompt'));
+  assert.ok(ideasInstruction.toLowerCase().includes('research direction'));
+  assert.ok(ideasInstruction.toLowerCase().includes('stay on the prompt subject'));
+  assert.ok(ideasInstruction.toLowerCase().includes('never drift'));
 });
 
 test('a revision returns one brief and sends the original brief and editorial feedback to Gemini', async () => {

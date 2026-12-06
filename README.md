@@ -87,6 +87,13 @@ the **Make video** button), never as a standalone first step. If the planner is
 unsure, it still proposes the closest backend; you confirm before anything is
 created.
 
+**Research workflow guard.** A research task runs one of two flows: `history`
+(general topics) or `uap` (only officially released UFO/UAP footage). The
+planner's choice is re-checked against the prompt deterministically — a prompt
+with no clear UAP signal (UFO, UAP, DVIDS, AARO, official release, …) is always
+forced to `history`, even if it mentions "sighting". So a ghost-sighting brief
+runs the history flow, not the UAP flow.
+
 **Cancel tasks.** A **Cancel** button appears on queued and in-progress tasks,
 both on the task card and in the review drawer. Cancelling aborts any running
 server work, releases the bot back to Idle, and marks the task **Cancelled** so

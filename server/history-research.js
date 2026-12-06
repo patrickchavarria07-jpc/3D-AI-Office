@@ -155,12 +155,13 @@ export async function runHistoryResearch({ body, apiKey, endpoint, request }) {
   const skipped = { sources: 0, images: 0, draft: 0 };
   try {
     const ideas = await draftJSON(request, endpoint, apiKey, [
-      'Plan historical research for short videos. Return a JSON array of eight distinct candidates with topic, query, sourceQuery, and visualQuery.',
-      'Each topic is a plain canonical description of a surprising historical fact. Avoid topics in the archive even if worded differently.',
-      'Skip the previously checked subjects so a retry explores fresh candidates.',
-      'Choose documented events, artifacts, places, and inventions with several surviving photographs, objects, maps, or period illustrations.',
-      'query should be a short Wikipedia article title or close match. sourceQuery should use names a historian would use in a publication.',
-      'visualQuery should be a short Commons search for the main object, person, event, or place. Avoid quotes and exact narrative claims.',
+      'Plan research for a short video. The user prompt is the research direction: explore that subject, not unrelated topics.',
+      'Return a JSON array of eight distinct candidate angles on the prompt subject, each with topic, query, sourceQuery, and visualQuery.',
+      'Each topic is a plain canonical description of one angle of the prompt subject. Stay on the prompt subject even when it is folklore, paranormal, or unusual; never drift to unrelated historical topics.',
+      'Skip the previously checked subjects so a retry explores fresh angles of the same subject.',
+      'Choose angles that can be supported by encyclopedic and library sources with several surviving photographs, documents, maps, or illustrations.',
+      'query should be a short Wikipedia article title or close match for that angle. sourceQuery should use names a researcher would use in a search.',
+      'visualQuery should be a short Commons search for the main object, person, event, or place of that angle. Avoid quotes and exact narrative claims.',
       'For a revision, prioritize the existing topic and use the editorial feedback.',
       'If addImages is true, propose alternative search terms for the same story as the previous brief.',
     ].join(' '), { prompt, topics: [...topics, ...pending.map((brief) => brief.topic)],

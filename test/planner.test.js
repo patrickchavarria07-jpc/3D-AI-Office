@@ -121,3 +121,47 @@ test('a find-and-render prompt is accepted as a research template', async () => 
   assert.equal(result.template.backend, 'research');
   assert.equal(result.template.fields.workflow, 'history');
 });
+
+test('a ghost-sighting prompt is forced to the history workflow, not uap', async () => {
+  // The model may wrongly pick "uap" because of the word "sighting"; the guard
+  // must override it to "history" since the prompt has no UAP signal.
+  const request = mockRequest({
+    title: 'Ghost sighting brief',
+    description: 'Look for ghost sighting videos and prepare a brief.',
+    backend: 'research',
+    role: 'Research',
+    fields: { workflow: 'uap' },
+    confidence: 'medium',
+  });
+  const result = await runPlanner({
+    ...base,
+    body: { prompt: 'Look for ghost sighting videos, gather their information, and prepare a structured brief including a script and source video details for a YouTube short 30 to 45 second video.' },
+    request,
+  });
+  assert.equal(result.status, 200);
+  assert.equal(result.template.backend, 'research');
+  assert.equal(result.template.fields.workflow, 'history');
+});
+
+test('a clear UAP prompt keeps the uap workflow', async () => {
+  const request = mockRequest({
+    title: 'Official UAP footage',
+    description: 'Find officially released UAP case footage.',
+    backend: 'research',
+    role: 'Research',
+    fields: { workflow: 'uap' },
+    confidence: 'high',
+  });
+  const result = await runPlanner({ ...base, body: { prompt: 'Find official UAP footage for a short' }, request });
+  assert.equal(result.status, 200);
+  assert.equal(result.template.fields.workflow, 'uap');
+});
+
+test('the workflow guard also applies to invalid drafts', async () => {
+  const request = mockRequest({
+    title: '', description: '', backend: 'research', role: 'Research', fields: { workflow: 'uap' },
+  });
+  const result = await runPlanner({ ...base, body: { prompt: 'ghost sighting videos brief' }, request });
+  assert.equal(result.status, 422);
+  assert.equal(result.template.fields.workflow, 'history');
+});
