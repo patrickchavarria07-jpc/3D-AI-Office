@@ -49,6 +49,11 @@ function buildInstruction(backends) {
     'historical, paranormal, mythological, or any other subject is always "history",',
     'even when the word "sighting" appears.',
     '',
+    'Set fields.style for research. Use "did-you-know" ONLY when the prompt explicitly asks',
+    'for "Did you know?" facts, fun facts, trivia, or surprising facts. For every other',
+    'research prompt — including ghost sightings, cryptids, or any subject — use "brief",',
+    'which produces a structured brief written for the subject rather than a trivia fact.',
+    '',
     'Return one JSON object with exactly these keys:',
     'title (a short title under 80 characters),',
     'description (a clear task prompt under 2000 characters that captures the intent; keep the user wording when it is already clear),',
@@ -94,6 +99,18 @@ function workflowForPrompt(prompt, chosen) {
   return 'history';
 }
 
+// The "did-you-know" style is reserved for prompts that explicitly ask for
+// trivia/fun facts. Anything else — ghosts, cryptids, general research — is a
+// structured "brief". Re-check the model's choice so a ghost prompt never gets
+// the trivia framing just because the history engine defaults to it.
+const funFactSignals = ['did you know', 'fun fact', 'trivia', 'surprising fact', 'fun facts'];
+
+function styleForPrompt(prompt, chosen) {
+  const text = prompt.toLowerCase();
+  if (chosen === 'did-you-know' && funFactSignals.some((signal) => text.includes(signal))) return 'did-you-know';
+  return 'brief';
+}
+
 export async function runPlanner({ body, apiKey, endpoint, request }) {
   const prompt = field(body.prompt, 2000);
   if (!prompt) return { status: 400, error: 'Enter a prompt to plan a task.' };
@@ -112,6 +129,7 @@ export async function runPlanner({ body, apiKey, endpoint, request }) {
     // routes into the UAP pipeline just because the word "sighting" appears.
     if (template.backend === 'research') {
       template.fields.workflow = workflowForPrompt(prompt, template.fields.workflow);
+      template.fields.style = styleForPrompt(prompt, template.fields.style);
     }
     if (ok) return { status: 200, template };
     // Return the normalized draft with the validation errors so the UI can

@@ -173,8 +173,8 @@ const ui = createUI({
       type: history ? 'research' : values.type,
       backend: history ? 'research' : values.backend,
     });
-    if (history) task.artifacts = { kind: 'history-batch', workflow: values.type };
-    else if (plannedResearch) task.artifacts = { kind: 'history-batch', workflow: values.fields.workflow };
+    if (history) task.artifacts = { kind: 'history-batch', workflow: values.type, style: 'did-you-know' };
+    else if (plannedResearch) task.artifacts = { kind: 'history-batch', workflow: values.fields.workflow, style: values.fields.style };
     startTask(task);
     saveTaskChanges();
     return task;
@@ -409,7 +409,7 @@ async function runResearch(task) {
     const response = await fetch(workflow === 'uap' ? '/api/gemini/uap-research' : '/api/gemini/history-research', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt: task.description, topics, previous, feedback, addImages, pending, attemptedTopics }),
+      body: JSON.stringify({ prompt: task.description, topics, previous, feedback, addImages, pending, attemptedTopics, style: task.artifacts.style }),
       signal: controller.signal,
     });
     const result = await response.json();
