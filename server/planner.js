@@ -42,8 +42,12 @@ function buildInstruction(backends) {
     'Choose render only when the content or brief is already provided and the sole task is to',
     'render it into a video.',
     '',
-    'For research, set fields.workflow to "history" by default. Use "uap" only when the prompt',
-    'is about officially released UFO/UAP case footage.',
+    'For research, set fields.workflow to "history" for every topic except officially',
+    'released UFO/UAP case footage. The "uap" workflow applies ONLY to prompts explicitly',
+    'about officially released UFO/UAP case videos — mentions of UFO, UAP, unidentified',
+    'aerial phenomena, DVIDS, AARO, or official government releases. Ghost sightings,',
+    'historical, paranormal, mythological, or any other subject is always "history",',
+    'even when the word "sighting" appears.',
     '',
     'Return one JSON object with exactly these keys:',
     'title (a short title under 80 characters),',
@@ -76,6 +80,20 @@ async function draftJSON(request, endpoint, apiKey, instruction, input) {
   return JSON.parse(text);
 }
 
+// The "uap" research workflow is reserved for officially released UFO/UAP case
+// footage. The model can confuse any "sighting" topic (ghosts, etc.) with UAP,
+// so the workflow is re-checked against the prompt here. Only a clear UAP signal
+// keeps "uap"; everything else is forced to "history".
+const uapSignals = ['ufo', 'uap', 'unidentified', 'dvids', 'aaro', 'official release',
+  'official footage', 'uap case', 'unidentified aerial', 'unidentified object'];
+
+function workflowForPrompt(prompt, chosen) {
+  const text = prompt.toLowerCase();
+  const hasUapSignal = uapSignals.some((signal) => text.includes(signal));
+  if (chosen === 'uap' && hasUapSignal) return 'uap';
+  return 'history';
+}
+
 export async function runPlanner({ body, apiKey, endpoint, request }) {
   const prompt = field(body.prompt, 2000);
   if (!prompt) return { status: 400, error: 'Enter a prompt to plan a task.' };
@@ -90,6 +108,11 @@ export async function runPlanner({ body, apiKey, endpoint, request }) {
       ...(attachments.length ? { attachments } : {}),
     });
     const { ok, errors, template } = validateTaskTemplate(draft);
+    // Override the workflow deterministically so a ghost-sighting prompt never
+    // routes into the UAP pipeline just because the word "sighting" appears.
+    if (template.backend === 'research') {
+      template.fields.workflow = workflowForPrompt(prompt, template.fields.workflow);
+    }
     if (ok) return { status: 200, template };
     // Return the normalized draft with the validation errors so the UI can
     // show what the planner produced and what to fix.
