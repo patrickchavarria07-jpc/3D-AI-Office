@@ -61,6 +61,32 @@ History briefs aim for four or five useful visuals with a minimum of two license
 
 The optional **Energetic Shorts narrator** sends the approved script to Gemini. The basic local voice and captions-only modes also work without Gemini narration. [Gemini speech generation](https://ai.google.dev/gemini-api/docs/speech-generation)
 
+## Plan tasks and the backend foundation
+
+The office runs tasks through a **backend registry** (`src/backends.js`). Each
+backend is an execution engine that declares the bot roles it serves, whether it
+runs on the local server, and the template fields it accepts. Research (Gemini)
+and the video renderer (FFmpeg) are server-backed today; coding, testing, and QA
+run as the in-office simulation until their backends are built — adding them
+later is a matter of registering a backend and a handler, not rewiring the
+task runner.
+
+**Plan with AI.** In **Tasks → New task**, type a prompt and press **Plan with
+AI**. The planner (a Gemini classifier at `/api/gemini/plan`) reads the prompt
+and any attached files and proposes a task template — which backend should run
+it, the bot role, a title, a refined prompt, and backend-specific fields. The
+proposal is validated against a shared schema and shown in the dialog for
+confirmation before it is saved as a reusable preset. For example, "review what
+is wrong with my code" plans a **Coding** task, and "find ghost sightings with
+video for a Short" plans a **Research** task. If the planner is unsure, it
+still proposes the closest backend; you confirm before anything is created.
+
+**Attach files.** The New task dialog accepts attachments (up to 16 MB each),
+stored locally under `.office-media`. Attached files appear in the task's
+review drawer and give a backend real inputs to work from — a source file for
+coding, a diff for QA, a spec for testing. This is the foundation the coding,
+testing, and QA backends will use.
+
 ## Gemini agent chat
 
 1. Run `npm run dev` and open the localhost URL.

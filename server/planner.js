@@ -1,0 +1,94 @@
+// The planner reads a free-form task prompt (and any attached files) and
+// proposes a structured task template: which backend should run it, the bot
+// role that owns it, a title, a refined prompt, and any backend-specific
+// fields. It is a classification + templating layer only — it never executes
+// the work. The result is validated against the shared template schema before
+// it is sent back, so the UI and saved presets always agree on the shape.
+
+import { backendChoices } from '../src/backends.js';
+import { validateTaskTemplate } from '../src/task-template.js';
+
+function field(value, max) {
+  return typeof value === 'string' ? value.trim().slice(0, max) : '';
+}
+
+function describeAttachments(attachments) {
+  if (!Array.isArray(attachments) || !attachments.length) return 'No files were attached.';
+  return `Attached files: ${attachments.slice(0, 12).map((item) =>
+    `${item.name}${item.type ? ` (${item.type})` : ''}`).join(', ')}.`;
+}
+
+function buildInstruction(backends) {
+  const lines = [
+    'You are the planner for an office of AI agents. Read the user prompt and',
+    'decide which backend system should handle the work, then propose a task template.',
+    'You only assign work to a backend that exists. Never invent a backend.',
+    '',
+    'Available backends (id — roles — template fields — what it does):',
+    ...backends.map((backend) =>
+      `- ${backend.id}: roles ${backend.roles.join('/')}; fields ${backend.fields.length ? backend.fields.join(', ') : 'none'}; ${backend.note}`),
+    '',
+    'Decide the backend from the intent of the prompt:',
+    '- Researching a topic, gathering sources, or drafting a brief -> research (set fields.workflow to "history" or "uap").',
+    '- Making or rendering a video -> render (set fields.narration to "kokoro", "energetic", "local", or "none").',
+    '- Writing, fixing, refactoring, or explaining code -> coding.',
+    '- Running or writing tests -> testing.',
+    '- Reviewing a change for correctness, bugs, or risk -> qa.',
+    '- If the prompt is a general request with no clear backend, still pick the closest one.',
+    '',
+    'Return one JSON object with exactly these keys:',
+    'title (a short title under 80 characters),',
+    'description (a clear task prompt under 2000 characters that captures the intent; keep the user wording when it is already clear),',
+    'backend (one of the ids above),',
+    'role (one of the roles that backend serves),',
+    'fields (an object with only the fields that backend declares; omit a field when unsure),',
+    'confidence ("high", "medium", or "low"),',
+    'note (a short reason for the choice, under 280 characters).',
+    'Do not include any key outside this list.',
+  ];
+  return lines.join(' ');
+}
+
+async function draftJSON(request, endpoint, apiKey, instruction, input) {
+  const response = await request(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+    signal: AbortSignal.timeout(30000),
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: instruction }] },
+      contents: [{ role: 'user', parts: [{ text: JSON.stringify(input) }] }],
+      generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 1200 },
+    }),
+  });
+  if (!response.ok) throw new Error('Planner request failed', { cause: response.status });
+  const result = await response.json();
+  const text = result.candidates?.[0]?.content?.parts?.filter((part) => !part.thought)
+    .map((part) => part.text ?? '').join('') ?? '';
+  return JSON.parse(text);
+}
+
+export async function runPlanner({ body, apiKey, endpoint, request }) {
+  const prompt = field(body.prompt, 2000);
+  if (!prompt) return { status: 400, error: 'Enter a prompt to plan a task.' };
+  const attachments = Array.isArray(body.attachments) ? body.attachments
+    .slice(0, 12)
+    .map((item) => ({ name: field(item?.name, 160), type: field(item?.type, 80), size: Number(item?.size) || 0 }))
+    .filter((item) => item.name) : [];
+  const backends = backendChoices();
+  try {
+    const draft = await draftJSON(request, endpoint, apiKey, buildInstruction(backends), {
+      prompt,
+      ...(attachments.length ? { attachments } : {}),
+    });
+    const { ok, errors, template } = validateTaskTemplate(draft);
+    if (ok) return { status: 200, template };
+    // Return the normalized draft with the validation errors so the UI can
+    // show what the planner produced and what to fix.
+    return { status: 422, errors, template };
+  } catch (error) {
+    if (error.cause === 429) {
+      return { status: 429, error: 'Gemini is rate limited or out of quota. Check your usage and retry.' };
+    }
+    return { status: 502, error: 'The planner could not finish. Check Gemini settings and your connection, then retry.' };
+  }
+}

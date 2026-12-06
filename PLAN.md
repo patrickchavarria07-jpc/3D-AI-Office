@@ -12,12 +12,15 @@
 index.html                 Application shell
 vite.config.js             Vite setup and local API mounting
 src/
-  main.js                  UI and scene coordination
+  main.js                  UI and scene coordination, task dispatch
   styles.css               Responsive workspace layout
   state.js                 Agent records, roles, and persistence
   personalities.js         Agent voices and local dialogue pools
   chat.js                  Gemini settings and per-agent chat
-  ui.js                    Roster, status controls, and add-agent form
+  ui.js                    Roster, status controls, add-agent and new-task forms
+  backends.js              Backend registry: role, server flag, and type mapping
+  task-template.js         Task template schema and planner-output validation
+  tasks.js                 Task records, presets, and attachment model
   layout.js                Desk positions and shared office dimensions
   scene/
     primitives.js          Geometry and material helpers
@@ -29,5 +32,33 @@ src/
     routine-memory.js      Browser storage for recent activities and conversation partners
     office.js              Renderer, camera navigation, and picking
 README.md                  Setup and usage
-server/gemini.js           Local settings and Gemini chat endpoint
+server/
+  gemini.js                Local settings, chat, research, and planner endpoints
+  planner.js               Prompt -> validated task template (Gemini classifier)
+  history-research.js      Research backend (history workflow)
+  uap-research.js          Research backend (UAP workflow)
+  shorts-render.js         Video render backend (FFmpeg)
+  shorts-speech.js         Gemini narration for renders
+  kokoro-speech.js         Local text-to-speech for renders
+  shorts-media.js          Video/music upload and serving
+  shorts-storyboard.js     Storyboard planning for renders
+  attachments.js           Task attachment upload and serving
 ```
+
+## Backend foundation
+
+The task runner dispatches through a registry (`src/backends.js`) instead of
+hardcoded branches. Each backend declares the bot roles it serves, whether it
+runs on the local server (vs. the in-office simulation), and the template fields
+a planner may fill. Adding coding, testing, or QA later means registering a
+backend and a handler — no rewiring of the task runner.
+
+The planner (`server/planner.js`, route `/api/gemini/plan`) reads a free-form
+prompt and any attached files and returns a validated task template
+(`src/task-template.js`): backend, role, title, prompt, and backend-specific
+fields. The New task dialog shows the proposal for confirmation before saving
+it as a reusable preset. Attachments (`server/attachments.js`,
+`/api/attachments`) let a task carry real inputs for code, test, and QA work.
+
+Automation and scheduling build on this registry: running a registered backend
+handler on a schedule is a future step that needs no new task model.
