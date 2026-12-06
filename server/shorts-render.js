@@ -139,7 +139,7 @@ const mapPoint = (lon, lat) => [Math.round(540 + lon * 2.55), Math.round(900 - l
 const coastline = land.map((ring) => ring.map(([lon, lat]) => mapPoint(lon / 10, lat / 10).join(' '))
   .join(' l '));
 
-function makeSubtitles(title, lines, timings, duration, scenes, closingIndex = -1, closingStart = 0) {
+function makeSubtitles(title, lines, timings, duration, scenes, closingIndex = -1, closingStart = 0, archiveVideo = false) {
   const escape = (text) => text.replace(/[{}\\]/g, '').replace(/\s+/g, ' ').trim();
   const event = (layer, start, end, style, text) =>
     `Dialogue: ${layer},${timestamp(start)},${timestamp(end)},${style},,0,0,0,,${text}`;
@@ -153,12 +153,13 @@ function makeSubtitles(title, lines, timings, duration, scenes, closingIndex = -
   }
   for (const scene of scenes) {
     if (scene.kind === 'source' || scene.kind === 'intro') {
-      if (scene.kind === 'source') events.push(event(2, scene.start, scene.end, 'Callout', 'Official source footage'));
+      if (scene.kind === 'source') events.push(event(2, scene.start, scene.end, 'Callout', archiveVideo ? 'Public-domain archive footage' : 'Official source footage'));
       events.push(event(2, scene.start, scene.end, 'MapCredit', escape(scene.credit)));
     }
     if (scene.kind === 'closing') {
       events.push(event(2, scene.start, scene.end, 'Callout',
-        String.raw`{\an5\pos(540,900)\fad(160,170)}` + 'Case assessment'));
+        String.raw`{\an5\pos(540,900)\fad(160,170)}` + (archiveVideo ? 'Source: Internet Archive' : 'Case assessment')));
+      if (archiveVideo && scene.credit) events.push(event(2, scene.start, scene.end, 'MapCredit', escape(scene.credit)));
     }
     if (scene.kind === 'replay' || scene.kind === 'freeze') {
       events.push(event(2, scene.start, scene.end, 'Title', 'Replay'));
@@ -215,6 +216,7 @@ ${events.join('\n')}
 export async function renderShort({ body, root, mediaId, signal, apiKey, request = fetch }) {
   const { brief, narration, musicId } = body;
   const uap = brief?.kind === 'uap';
+  const archiveVideo = brief?.kind === 'archive-video' && typeof brief?.footage?.media === 'string';
   if (typeof brief?.title !== 'string' || typeof brief.script !== 'string' ||
     !brief.script.trim() || (!uap && !Array.isArray(brief.visuals)) || brief.script.length > 1600) {
     throw new Error('The render needs an approved brief with a title, narration script, and visuals.');
@@ -224,14 +226,15 @@ export async function renderShort({ body, root, mediaId, signal, apiKey, request
   const cwd = join(root, `work-${mediaId}`);
   await mkdir(cwd);
   try {
-    const images = uap ? [] : await downloadVisuals(brief.visuals, cwd, signal, request);
+    const images = (uap || archiveVideo) ? [] : await downloadVisuals(brief.visuals, cwd, signal, request);
     if (!uap && countShortsImages(brief.visuals) >= minimumShortsImages && images.length < minimumShortsImages) {
       throw new Error('Only one image from the brief could be downloaded. Retry the render or ask Research for updated image links.');
     }
-    const storyboard = uap ? [] : readStoryboard(brief);
+    const storyboard = (uap || archiveVideo) ? [] : readStoryboard(brief);
     const segments = captionSegments(brief.script, storyboard);
     const lines = segments.map(({ text }) => text);
     const setupCount = lines.length;
+    const footage = archiveVideo ? brief.footage : null;
     const release = uap ? await getUapRelease(brief.footage?.id, request, signal) : null;
     const replay = replayPlan(brief.replay, release);
     if (replay) lines.push(...captionSegments(replay.explanation, []).map(({ text }) => text));
@@ -314,11 +317,33 @@ export async function renderShort({ body, root, mediaId, signal, apiKey, request
         if (!/matches no streams|does not contain any stream/i.test(error.stderr ?? '')) throw error;
       }
     }
-    const clipEnd = release ? setupSeconds + release.end - release.start : 0;
+    // Archive-video briefs: download the public-domain MP4 (no source audio —
+    // narration plays over the clip). The clip spans the narration duration.
+    if (archiveVideo) {
+      const response = await request(footage.media, { signal, redirect: 'error' });
+      if (!response.ok || !response.body) {
+        throw new Error('The archive video file could not be downloaded.');
+      }
+      const limit = 100 * 1024 * 1024;
+      if (Number(response.headers.get('content-length')) > limit) {
+        await response.body.cancel();
+        throw new Error('The archive video file is too large for a local render.');
+      }
+      const bytes = await readLimited(response.body, limit);
+      if (bytes.toString('ascii', 4, 8) !== 'ftyp') throw new Error('The archive source did not return an MP4 file.');
+      await writeFile(join(cwd, 'source.mp4'), bytes);
+    }
+    const introSeconds = 2;
+    const narrationSeconds = timings.slice(0, setupCount).reduce((total, seconds) => total + seconds, 0);
+    const clipSeconds = archiveVideo ? Math.min(Math.max(1, footage.end - footage.start), Math.max(1, narrationSeconds)) : 0;
+    const archiveClipEnd = archiveVideo ? introSeconds + clipSeconds : 0;
+    const archiveDuration = archiveVideo ? archiveClipEnd + 2 : 0;
+    const clipEnd = release ? setupSeconds + release.end - release.start : archiveClipEnd;
     const replaySeconds = replay ? timings.slice(setupCount, replayCount).reduce((total, seconds) => total + seconds, 0) : 0;
     const closingStart = clipEnd + replaySeconds;
     if (release) duration = closingStart + Math.max(3,
       timings.slice(replayCount).reduce((total, seconds) => total + seconds, 0) + 0.5);
+    if (archiveVideo) duration = archiveDuration;
     const leadIn = replay ? Math.min(1.5, replay.freezeAt - release.start, replaySeconds * 0.35) : 0;
     const timeline = release ? [
       { kind: 'intro', start: 0, end: setupSeconds, credit: release.credit },
@@ -329,11 +354,17 @@ export async function renderShort({ body, root, mediaId, signal, apiKey, request
           annotation: replay.annotation, marker: replay.marker, credit: release.credit },
       ] : []),
       { kind: 'closing', start: closingStart, end: duration },
+    ] : archiveVideo ? [
+      { kind: 'intro', start: 0, end: introSeconds, credit: footage.credit, seek: footage.start },
+      { kind: 'source', start: introSeconds, end: archiveClipEnd, credit: footage.credit, seek: footage.start },
+      { kind: 'closing', start: archiveClipEnd, end: archiveDuration },
     ] : buildTimeline(storyboard, segments, timings, duration, images);
     const scenes = timeline.filter((scene) =>
       Math.round(scene.end * 30) > Math.round(scene.start * 30));
+    const subtitleClosingIndex = archiveVideo ? 0 : (uap ? setupCount : -1);
+    const subtitleClosingStart = archiveVideo ? introSeconds : clipEnd;
     await writeFile(join(cwd, 'captions.ass'), makeSubtitles(brief.title.slice(0, 100), lines, timings, duration, scenes,
-      uap ? setupCount : -1, clipEnd));
+      subtitleClosingIndex, subtitleClosingStart, archiveVideo));
 
     const isFootage = (scene) => ['source', 'intro', 'replay', 'freeze'].includes(scene.kind);
     const inputs = scenes.flatMap((scene) => {
@@ -429,6 +460,7 @@ export async function renderShort({ body, root, mediaId, signal, apiKey, request
       url: 'https://www.naturalearthdata.com/downloads/110m-physical-vectors/110m-land/',
     });
     if (release) credits.push({ title: release.title, credit: release.credit, license: release.license, url: release.url });
+    if (archiveVideo) credits.push({ title: footage.title, credit: footage.credit, license: footage.license, url: footage.url });
     return { mediaId, duration, credits };
   } finally {
     for (const file of await readdir(cwd)) await unlink(join(cwd, file));

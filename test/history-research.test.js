@@ -45,6 +45,19 @@ function fixture(options = {}) {
     }
     if (address.hostname === 'archive.org') {
       if (options.archiveBlock) return new Response('blocked', { status: 403 });
+      // Video search hits /metadata/{id} for file details; the text archive
+      // search hits /advancedsearch.php without a movies qualifier.
+      if (address.pathname.startsWith('/metadata/')) {
+        return Response.json({
+          metadata: { licenseurl: 'https://creativecommons.org/publicdomain/zero/1.0/', creator: 'Internet Archive', title: 'A ghost film' },
+          files: options.archiveVideoFiles ?? [{ name: 'ghost-film.mp4', format: 'MPEG4', size: '5000000', length: '120' }],
+        });
+      }
+      const q = address.searchParams.get('q') ?? '';
+      if (q.includes('mediatype:(movies)')) {
+        if (options.noVideo) return Response.json({ response: { docs: [] } });
+        return Response.json({ response: { docs: options.archiveVideo ?? [{ identifier: 'ghost-film-1', title: 'A ghost film', creator: 'Internet Archive' }] } });
+      }
       const docs = options.archive ?? [{ identifier: 'ghost-archive-1', title: 'Archived ghost reports', description: 'A collection of documented haunting accounts.' }];
       return Response.json({ response: { docs } });
     }
@@ -147,7 +160,7 @@ test('expanding a legacy brief keeps its story and adds two usable images', asyn
 });
 
 test('a draft cannot count the same image twice', async () => {
-  const { request } = fixture({ draft: { visualIndexes: [0, 0] } });
+  const { request } = fixture({ noVideo: true, draft: { visualIndexes: [0, 0] } });
   const result = await runHistoryResearch({ body: { prompt: 'History' }, apiKey: 'test-key', endpoint, request });
   assert.equal(result.status, 502);
   assert.match(result.error, /at least two distinct licensed images/);
@@ -177,7 +190,7 @@ test('research rejects scripts that copy a long passage from the evidence', asyn
 });
 
 test('research fails when the available visuals lack a supported license', async () => {
-  const { request } = fixture({ license: 'All rights reserved' });
+  const { request } = fixture({ noVideo: true, license: 'All rights reserved' });
   const result = await runHistoryResearch({ body: { prompt: 'History' }, apiKey: 'test-key', endpoint, request });
   assert.equal(result.status, 502);
   assert.match(result.error, /at least two distinct licensed images/);
@@ -228,4 +241,31 @@ test('research degrades gracefully when community and archive sources are blocke
   assert.ok(!draftingSources.some((s) => s.url.includes('reddit.com')), 'no Reddit source when blocked');
   assert.ok(!draftingSources.some((s) => s.url.includes('archive.org')), 'no archive source when blocked');
   assert.ok(draftingSources.some((s) => s.url.includes('wikipedia.org')), 'Wikipedia source still present');
+});
+
+test('research produces an archive-video brief when a public-domain clip is found', async () => {
+  const { request } = fixture({ draft: { script: 'A sighting story narration.', hook: 'A hook about the sighting.' } });
+  const result = await runHistoryResearch({
+    body: { prompt: 'Ghost sightings in old houses', topics: ['hauntings'], style: 'brief' },
+    apiKey: 'test-key', endpoint, request,
+  });
+  assert.equal(result.status, 200);
+  assert.ok(result.briefs.length > 0);
+  const videoBrief = result.briefs.find((brief) => brief.kind === 'archive-video');
+  assert.ok(videoBrief, 'at least one brief should render around an archive video clip');
+  assert.equal(videoBrief.footage.media, 'https://archive.org/download/ghost-film-1/ghost-film.mp4');
+  assert.equal(videoBrief.footage.license, 'https://creativecommons.org/publicdomain/zero/1.0/');
+  assert.ok(videoBrief.footage.length > 0, 'the clip length should be recorded');
+});
+
+test('research falls back to a still-image brief when no archive video is found', async () => {
+  // No public-domain MP4: archiveVideoSearch returns [], so briefs stay image-based.
+  const { request } = fixture({ archiveVideoFiles: [{ name: 'no-video.txt', format: 'Text' }] });
+  const result = await runHistoryResearch({
+    body: { prompt: 'Ghost sightings in old houses', topics: ['hauntings'], style: 'brief' },
+    apiKey: 'test-key', endpoint, request,
+  });
+  assert.equal(result.status, 200);
+  assert.ok(result.briefs.length > 0);
+  assert.ok(result.briefs.every((brief) => brief.kind !== 'archive-video'));
 });
