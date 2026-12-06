@@ -7,6 +7,7 @@ import {
 import { loadTasks, saveTasks, taskRole, taskTypes } from './tasks.js';
 import { backendRunsOnServer, resolveBackend } from './backends.js';
 import { countShortsImages, isHistoryTask, isVideoTask, targetShortsImages, formatPresets } from './history-shorts.js';
+import { completeLineFor } from './personalities.js';
 import { highlightRegion, replayPlan } from './shorts-edits.js';
 import { createUI } from './ui.js';
 import { createChatUI } from './chat.js';
@@ -25,6 +26,7 @@ const taskRuns = new Map();
 // until their backends are built.
 const runsOnServer = (task) => backendRunsOnServer(task);
 let previousMinute;
+let lastSyncDay = 0;
 let selectedId = null;
 let view = 'overview';
 let office;
@@ -287,6 +289,17 @@ try {
       clockLabel.textContent = `Office day ${day} · ${officeWeekday(day)} ${hour % 12 || 12}:${minute} ${hour < 12 ? 'AM' : 'PM'}`;
       clockLabel.hidden = false;
       advanceTasks((day - 1) * dayMinutes + minuteOfDay);
+      // Automatic morning standup: once per office day at the start of the
+      // morning, gather idle agents at the meeting table if any are free.
+      if (minuteOfDay >= 540 && minuteOfDay < 545 && day !== lastSyncDay) {
+        lastSyncDay = day;
+        if (agents.some((agent) => agent.status === 'Idle')) {
+          office?.startSync();
+          office?.focus('meeting');
+          view = 'meeting';
+          render();
+        }
+      }
     },
     onNavigate() {
       if (view === null) return;
@@ -341,6 +354,17 @@ wallToggle.addEventListener('click', () => {
   wallToggle.setAttribute('aria-pressed', String(visible));
 });
 
+const syncButton = document.querySelector('#hold-sync');
+syncButton.disabled = !office;
+syncButton.addEventListener('click', () => {
+  if (!office) return;
+  if (office.startSync()) {
+    office.focus('meeting');
+    view = 'meeting';
+    render();
+  }
+});
+
 function render() {
   ui.render(agents, selectedId, view, tasks);
   office?.sync(agents, selectedId);
@@ -387,6 +411,15 @@ function releaseAssignment(task, agent) {
   updateTask(tasks, task.id, { status: 'queued', assigneeId: null, progress: 0 });
 }
 
+// Have the agent who finished a task announce it in their own voice, so the
+// office reacts to completed work instead of silently moving on.
+function announceCompletion(task) {
+  if (!office || !task?.assigneeId) return;
+  const agent = agents.find((agent) => agent.id === task.assigneeId);
+  if (!agent) return;
+  office.announce(agent.id, completeLineFor(agent));
+}
+
 function advanceTasks(minute) {
   const elapsed = minute - (previousMinute ?? minute);
   previousMinute = minute;
@@ -394,7 +427,10 @@ function advanceTasks(minute) {
   if (elapsed <= 0 || !active.length) return;
   let readyForReview = false;
   for (const task of active) {
-    if (advanceTask(task, elapsed, agents)) readyForReview = true;
+    if (advanceTask(task, elapsed, agents)) {
+      readyForReview = true;
+      announceCompletion(task);
+    }
   }
   if (readyForReview) saveTaskChanges();
   else {
@@ -436,6 +472,7 @@ async function runResearch(task) {
       }
       updateTask(tasks, task.id, { status: 'done', progress: 100, artifacts: { kind: 'history-batch', workflow, format } });
       if (agent) agent.status = 'Idle';
+      announceCompletion(task);
     } else {
       const [brief] = result.briefs;
       updateTask(tasks, task.id, {
@@ -446,6 +483,7 @@ async function runResearch(task) {
         agent.task = '';
         agent.status = 'Idle';
       }
+      announceCompletion(task);
     }
     saveTaskChanges();
   } catch (error) {
@@ -497,6 +535,7 @@ async function runVideo(task) {
     updateTask(tasks, task.id, {
       status: 'needs_review', progress: 100, artifacts: { ...task.artifacts, video },
     });
+    announceCompletion(task);
     startTask(tasks.find((other) => other.status === 'queued' && isVideoTask(other)));
     saveTaskChanges();
   } catch (error) {

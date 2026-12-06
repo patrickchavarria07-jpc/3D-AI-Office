@@ -39,6 +39,22 @@ export const personalities = {
       window: 'Good view. Terrible place for a monitor.',
     },
     voice: 'Deadpan, concise, and quietly helpful. Uses the occasional engineering analogy.',
+    workLines: [
+      'Getting the pieces lined up. Should be smooth from here.',
+      'One part at a time. The rest follows.',
+      'Checking the seams before I call this done.',
+      'Almost there. Just tying off the loose ends.',
+    ],
+    sync: [
+      'On the prototype build. It’s close to ready.',
+      'Wrapping up the wiring. Nothing blocking left.',
+      'The build is holding up. I’ll flag anything odd.',
+    ],
+    complete: [
+      'Done. It’s ready whenever you want to look.',
+      'That one’s finished. Everything’s where it should be.',
+      'Complete. I left the notes in place.',
+    ],
     chatter: {
       day: ['Hey. How’s your day going?', 'Good. The build started on the first try.'],
       demo: ['Morning. Ready for Friday’s demo?', 'Nearly. One fix left.'],
@@ -73,6 +89,22 @@ export const personalities = {
       window: 'I never noticed that rooftop before.',
     },
     voice: 'Warm, observant, and inquisitive. Notices small details and asks thoughtful questions.',
+    workLines: [
+      'Digging into this. There’s more here than I expected.',
+      'Following the threads. Something interesting is emerging.',
+      'Cross-checking the sources before I commit to it.',
+      'The picture’s coming together. A few gaps left to fill.',
+    ],
+    sync: [
+      'I’m deep in the research on this one. Good leads so far.',
+      'Still gathering sources. The story is shaping up.',
+      'I’ve got the core of it. A couple of details to verify.',
+    ],
+    complete: [
+      'The research is done. I think you’ll like how it turned out.',
+      'That’s wrapped up. All the sources are in place.',
+      'Complete. The brief is ready for a look.',
+    ],
     chatter: {
       day: ['Hello. How’s work treating you?', 'Pretty well. I found an interesting pattern.'],
       demo: ['Hi. How’s the Friday demo coming?', 'Well. I’m adding a little visitor feedback.'],
@@ -107,6 +139,22 @@ export const personalities = {
       directory: 'The arrows check out. I walked both routes.',
     },
     voice: 'Good-humored skeptic. Playfully questions assumptions and spots little edge cases.',
+    workLines: [
+      'Running it through the checklist. So far, so good.',
+      'Pushing on the edges. Something’s about to give.',
+      'Trying the obvious first. Then the awkward parts.',
+      'Checking the corners most people skip.',
+    ],
+    sync: [
+      'I’m running checks on the latest build. Nothing broken yet.',
+      'Testing the rough edges. I’ll flag anything I find.',
+      'Halfway through the checklist. So far it holds up.',
+    ],
+    complete: [
+      'Checked it twice. It holds up.',
+      'That one passed. I went through it carefully.',
+      'Done. I couldn’t find anything to object to.',
+    ],
     chatter: {
       day: ['Hey. Surviving the morning?', 'So far. No surprises in the first check.'],
       demo: ['Morning. Has the demo been checked yet?', 'Almost. I’m doing one more pass.'],
@@ -142,6 +190,22 @@ export const personalities = {
       lamp: 'The room looks different under this light.',
     },
     voice: 'Expressive, upbeat, and playful. Notices color, texture, and atmosphere.',
+    workLines: [
+      'Putting the pieces together. It’s starting to click.',
+      'Trying a few directions. One of them feels right.',
+      'Refining the look. Small changes, big difference.',
+      'Laying out the pieces. Almost ready to show.',
+    ],
+    sync: [
+      'I’m on the design for this. Trying a fresh direction.',
+      'Sketching out the layout. It’s coming together.',
+      'Working on the look and feel. Almost there.',
+    ],
+    complete: [
+      'Done. I’m happy with how it turned out.',
+      'That’s finished. The design is ready to show.',
+      'Complete. I think it lands.',
+    ],
     chatter: {
       day: ['Hi! Having a good morning?', 'I am. The new sketches are coming together.'],
       demo: ['Hey! All set for Show & Tell?', 'Almost. I’m putting up the new mockups.'],
@@ -181,4 +245,28 @@ export function makeIdleExchange(first, second, random = Math.random, recentOpen
   const answer = followUps[Math.floor(random() * followUps.length)];
   const followUp = second.chatter[answer][0].replace(/^[^.?!]+[.!?]\s+/, '');
   return [first.chatter[opening][0], second.chatter[opening][1], followUp, first.chatter[answer][1]];
+}
+
+// A line an agent says while actively working on a task. Deterministic by
+// agent id so agents don't all repeat the same line in lockstep.
+export function workLineFor(agent, tick = 0) {
+  const lines = personalityFor(agent).workLines ?? [];
+  if (!lines.length) return '';
+  const seed = String(agent.id).split('').reduce((sum, char) => sum + char.charCodeAt(0), 0);
+  return lines[(seed + Math.floor(tick)) % lines.length];
+}
+
+// A line an agent says at a sync standup, keyed by their turn in the meeting.
+export function syncLineFor(agent, turn = 0) {
+  const lines = personalityFor(agent).sync ?? [];
+  if (!lines.length) return '';
+  const seed = String(agent.id).split('').reduce((sum, char) => sum + char.charCodeAt(0), 0);
+  return lines[(seed + turn) % lines.length];
+}
+
+// A line an agent says when a task completes or needs review.
+export function completeLineFor(agent, random = Math.random) {
+  const lines = personalityFor(agent).complete ?? [];
+  if (!lines.length) return '';
+  return lines[Math.floor(random() * lines.length)];
 }
