@@ -5,7 +5,8 @@ import {
   loadAgents, reviewTask, roles, saveAgents, statuses, updateTask,
 } from './state.js';
 import { loadTasks, saveTasks, taskRole, taskTypes } from './tasks.js';
-import { countShortsImages, isHistoryTask, isVideoTask, minimumShortsImages } from './history-shorts.js';
+import { countShortsImages, isHistoryTask, isVideoTask, targetShortsImages } from './history-shorts.js';
+import { highlightRegion, replayPlan } from './shorts-edits.js';
 import { createUI } from './ui.js';
 import { createChatUI } from './chat.js';
 import { deskCapacity } from './layout.js';
@@ -130,10 +131,10 @@ const ui = createUI({
     saveTaskChanges();
   },
   addTask(values) {
-    const history = values.type === 'history';
+    const history = ['history', 'uap'].includes(values.type);
     if (!history && (values.type !== 'custom' || !Object.hasOwn(roles, values.role))) return;
     const task = addTask(tasks, { ...values, type: history ? 'research' : 'custom' });
-    if (history) task.artifacts = { kind: 'history-batch' };
+    if (history) task.artifacts = { kind: 'history-batch', workflow: values.type };
     startTask(task);
     saveTaskChanges();
     return task;
@@ -148,15 +149,37 @@ const ui = createUI({
     startTask(task);
     saveTaskChanges();
   },
+  editBrief(id, changes) {
+    const task = getTask(tasks, id);
+    const brief = task?.artifacts.brief;
+    if (!brief || !['needs_review', 'done'].includes(task.status) || tasks.some((child) =>
+      child.parentId === id && isVideoTask(child) && ['queued', 'in_progress'].includes(child.status))) return false;
+    let edited;
+    if (brief.kind === 'uap') {
+      const replay = replayPlan(changes.replay, brief.footage);
+      if (!replay) return false;
+      edited = { ...brief, replay };
+    } else {
+      const beat = brief.storyboard?.find((item) => item.startWord === changes.startWord);
+      if (beat?.kind !== 'document') return false;
+      const highlight = highlightRegion(changes.highlight);
+      if (changes.highlight && !highlight) return false;
+      edited = { ...brief, storyboard: brief.storyboard.map((item) => item === beat ?
+        { ...item, highlight, focusDetail: Boolean(highlight && changes.focusDetail) } : item) };
+    }
+    updateTask(tasks, id, { artifacts: { ...task.artifacts, brief: edited } });
+    saveTaskChanges();
+    return true;
+  },
   findMoreImages(id) {
     const task = getTask(tasks, id);
-    if (task?.artifacts.kind !== 'history-brief' || task.status !== 'done' ||
-      countShortsImages(task.artifacts.brief.visuals) >= minimumShortsImages ||
+    if (task?.artifacts.kind !== 'history-brief' || task.artifacts.workflow === 'uap' || task.status !== 'done' ||
+      countShortsImages(task.artifacts.brief.visuals) >= targetShortsImages ||
       tasks.some((child) => child.parentId === id && isVideoTask(child) &&
         ['queued', 'in_progress'].includes(child.status))) return;
     updateTask(tasks, id, {
       status: 'queued', assigneeId: null, progress: 0,
-      artifacts: { ...task.artifacts, addImages: true, feedback: 'Find at least two distinct licensed images for this story.' },
+      artifacts: { ...task.artifacts, addImages: true, feedback: 'Find more useful licensed visuals for this story. Aim for four or five and skip filler.' },
     });
     startTask(task);
     saveTaskChanges();
@@ -173,14 +196,15 @@ const ui = createUI({
   },
   reviewTask(id, approved, feedback) {
     const task = getTask(tasks, id);
-    if (task?.artifacts.kind === 'history-brief' && !approved && !feedback?.trim()) return;
-    if (!reviewTask(id, approved, tasks, agents)) return;
+    if (task?.artifacts.kind === 'history-brief' && !approved && !feedback?.trim()) return false;
+    if (!reviewTask(id, approved, tasks, agents)) return false;
     if (task.artifacts.kind === 'history-brief' && !approved) {
       task.artifacts.feedback = feedback.trim();
       startTask(task);
     }
     if (isVideoTask(task) && !approved) delete task.artifacts.video;
     saveTaskChanges();
+    return true;
   },
   setPreset(preset) {
     if (preset.startsWith('desk-')) {
@@ -309,11 +333,11 @@ function advanceTasks(minute) {
 async function runResearch(task) {
   const controller = new AbortController();
   taskRuns.set(task.id, controller);
-  const { brief: previous, feedback, addImages, pending, attemptedTopics } = task.artifacts;
+  const { brief: previous, feedback, addImages, pending, attemptedTopics, workflow } = task.artifacts;
   const topics = tasks.filter((other) => other.id !== task.id && other.artifacts.brief)
     .map((other) => other.artifacts.brief.topic);
   try {
-    const response = await fetch('/api/gemini/history-research', {
+    const response = await fetch(workflow === 'uap' ? '/api/gemini/uap-research' : '/api/gemini/history-research', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ prompt: task.description, topics, previous, feedback, addImages, pending, attemptedTopics }),
@@ -334,16 +358,16 @@ async function runResearch(task) {
         });
         updateTask(tasks, child.id, {
           status: 'needs_review', progress: 100, assigneeId: task.assigneeId,
-          artifacts: { kind: 'history-brief', brief },
+          artifacts: { kind: 'history-brief', brief, workflow },
         });
       }
-      updateTask(tasks, task.id, { status: 'done', progress: 100, artifacts: { kind: 'history-batch' } });
+      updateTask(tasks, task.id, { status: 'done', progress: 100, artifacts: { kind: 'history-batch', workflow } });
       if (agent) agent.status = 'Idle';
     } else {
       const [brief] = result.briefs;
       updateTask(tasks, task.id, {
         title: brief.title, status: 'needs_review', progress: 100,
-        artifacts: { kind: 'history-brief', brief },
+        artifacts: { kind: 'history-brief', brief, workflow },
       });
       if (agent) {
         agent.task = '';
@@ -354,7 +378,17 @@ async function runResearch(task) {
   } catch (error) {
     if (controller.signal.aborted) return;
     const agent = agents.find((agent) => agent.task === task.id);
+    const researcher = task.assigneeId;
     if (agent) releaseAssignment(task, agent);
+    if (addImages && previous) {
+      updateTask(tasks, task.id, {
+        status: 'done', assigneeId: researcher, progress: 100,
+        artifacts: { kind: 'history-brief', workflow, brief: previous,
+          error: 'No additional images were saved. The approved brief is still available to render.' },
+      });
+      saveTaskChanges();
+      return;
+    }
     updateTask(tasks, task.id, {
       status: 'failed', assigneeId: null,
       artifacts: { ...task.artifacts, error: error instanceof SyntaxError

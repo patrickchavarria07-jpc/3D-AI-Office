@@ -1,6 +1,8 @@
 const endpoint = 'https://generativelanguage.googleapis.com/v1beta/interactions';
 
-export async function generateShortsSpeech(script, apiKey, signal, request = fetch) {
+const energeticStyle = 'An energetic short-form history storyteller. Open with immediate curiosity, give the opening question a brief beat, then speak at a brisk but clear conversational pace. Emphasize the surprise and land the final line with confidence. Sound excited and natural without shouting.';
+
+export async function generateShortsSpeech(script, apiKey, signal, request = fetch, style = energeticStyle) {
   if (!apiKey) throw new Error('Add a key in Gemini settings to use the Energetic narrator.');
   const response = await request(endpoint, {
     method: 'POST',
@@ -13,7 +15,7 @@ export async function generateShortsSpeech(script, apiKey, signal, request = fet
         type: 'text', text: script,
         annotations: [{
           type: 'speech_metadata',
-          style: 'An energetic short-form history storyteller. Open with immediate curiosity, give the opening question a brief beat, then speak at a brisk but clear conversational pace. Emphasize the surprise and land the final line with confidence. Sound excited and natural without shouting.',
+          style,
         }],
       }] }],
       response_format: { type: 'audio', mime_type: 'audio/wav' },

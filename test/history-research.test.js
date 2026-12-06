@@ -24,7 +24,7 @@ function fixture(options = {}) {
     }
     assert.equal(init.headers['x-goog-api-key'], undefined);
     if (address.hostname === 'en.wikipedia.org') return Response.json({
-      query: { pages: [{ title: 'Overview', fullurl: 'https://en.wikipedia.org/wiki/Example', extract: 'Overview evidence.' }] },
+      query: { pages: [{ title: 'Overview', fullurl: 'https://en.wikipedia.org/wiki/Example', extract: options.excerpt ?? 'Overview evidence.' }] },
     });
     if (address.hostname === 'api.crossref.org') return Response.json({
       message: { items: [{ title: ['Research paper'], URL: 'https://doi.org/10.0000/example', abstract: '<p>Research evidence.</p>' }] },
@@ -109,6 +109,14 @@ test('research falls back to article-title image search and resumes a partially 
   });
   assert.equal(second.status, 200);
   assert.deepEqual(second.briefs.map(({ topic }) => topic), ['The Loch Ness hoax', 'Roman concrete']);
+});
+
+test('research rejects scripts that copy a long passage from the evidence', async () => {
+  const excerpt = 'The runners started at noon on an unpaved road outside the city gates before turning north.';
+  const { request } = fixture({ excerpt, draft: { script: `Did you know? ${excerpt}` } });
+  const result = await runHistoryResearch({ body: { prompt: 'History' }, apiKey: 'test-key', endpoint, request });
+  assert.equal(result.status, 502);
+  assert.deepEqual(result.pending, []);
 });
 
 test('research fails when the available visuals lack a supported license', async () => {

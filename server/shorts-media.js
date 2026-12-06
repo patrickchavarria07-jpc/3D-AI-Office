@@ -89,7 +89,7 @@ export function createShortsMiddleware(root = resolve('.shorts-media'), getApiKe
         return json(res, 201, { musicId });
       }
       const body = JSON.parse(bytes.toString('utf8'));
-      if (!body || ![true, false, 'energetic'].includes(body.narration) ||
+      if (!body || ![true, false, 'energetic', 'kokoro'].includes(body.narration) ||
         (body.musicId && (typeof body.musicId !== 'string' || !uuid.test(body.musicId)))) {
         return json(res, 400, { error: 'Invalid video settings.' });
       }

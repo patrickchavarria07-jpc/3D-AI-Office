@@ -1,8 +1,10 @@
-import { agentHasActiveTask, canAssignTask, canRemoveTask, getTask, roles, statuses } from './state.js';
-import { loadTaskPresets, saveTaskPresets, taskRole, taskStatuses } from './tasks.js';
+import { agentHasActiveTask, getTask, roles, statuses } from './state.js';
+import { loadTaskPresets, saveTaskPresets } from './tasks.js';
 import { personalities, personalityFor } from './personalities.js';
 import { deskCapacity } from './layout.js';
-import { countShortsImages, historyPrompt, isHistoryTask, isVideoTask, minimumShortsImages, publicLink } from './history-shorts.js';
+import { historyPrompt, uapPrompt } from './history-shorts.js';
+import { createTaskWorkspace } from './task-workspace.js';
+import { node, taskButton, taskChip } from './ui-elements.js';
 
 const list = document.querySelector('#agent-list');
 const cards = new Map();
@@ -11,54 +13,39 @@ const dialog = document.querySelector('#add-dialog');
 const form = document.querySelector('#add-form');
 const addButton = document.querySelector('#open-add');
 
-function node(tag, className, text) {
-  const element = document.createElement(tag);
-  element.className = className;
-  if (text !== undefined) element.textContent = text;
-  return element;
-}
-
 function option(value) {
   const element = node('option', '', value);
   element.value = value;
   return element;
 }
 
-function taskChip(task, includeTitle = false) {
-  const status = taskStatuses[task.status];
-  const chip = node('span', 'task-chip');
-  chip.dataset.status = status.color;
-  chip.append(node('span', 'status-dot'), includeTitle ? `${task.title} · ${status.label}` : status.label);
-  return chip;
-}
-
-export function createUI({ tasks, selectAgent, setStatus, addAgent, editAgent, removeAgent, setPreset, openChat, addTask, startTask, reviewTask, makeVideo, findMoreImages, removeTask }) {
+export function createUI({ tasks, selectAgent, setStatus, addAgent, editAgent, removeAgent, setPreset, openChat, addTask, startTask, reviewTask, makeVideo, findMoreImages, removeTask, editBrief }) {
   let editingId;
   const formTitle = dialog.querySelector('h2');
   const addTitle = formTitle.textContent;
   const submitAgent = form.querySelector('[type="submit"]');
   const taskInput = form.elements.task;
   const taskInputLabel = form.querySelector('[for="agent-task"]');
-  const taskList = document.querySelector('#task-list');
   const taskDialog = document.querySelector('#task-dialog');
   const taskForm = document.querySelector('#task-form');
   const focusLabel = document.querySelector('#task-focus-label');
   const customTaskNote = document.querySelector('#custom-task-note');
   const removePresetButton = document.querySelector('#remove-task-preset');
   const savedPresets = loadTaskPresets(tasks);
-  const progressLabels = new Map();
-  const openVideo = createVideoDialog(makeVideo);
+  const taskWorkspace = createTaskWorkspace({ startTask, reviewTask, openVideo: createVideoDialog(makeVideo), findMoreImages, removeTask, editBrief });
   const custom = option('custom');
   custom.textContent = 'Custom';
   const historyPreset = option('history');
   historyPreset.textContent = 'Weekly History Shorts';
+  const uapPreset = option('uap');
+  uapPreset.textContent = 'UFO/UAP Sightings';
   function renderTaskTypes() {
     const saved = savedPresets.map((preset) => {
       const entry = option(`saved-${preset.id}`);
       entry.textContent = preset.title;
       return entry;
     });
-    taskForm.elements.type.replaceChildren(custom, historyPreset, ...saved);
+    taskForm.elements.type.replaceChildren(custom, historyPreset, uapPreset, ...saved);
   }
   renderTaskTypes();
   taskForm.elements.role.append(...Object.keys(roles).map(option));
@@ -66,20 +53,24 @@ export function createUI({ tasks, selectAgent, setStatus, addAgent, editAgent, r
     return savedPresets.find(({ id }) => taskForm.elements.type.value === `saved-${id}`);
   }
   function updateTaskForm() {
-    const history = taskForm.elements.type.value === 'history';
+    const history = ['history', 'uap'].includes(taskForm.elements.type.value);
+    const uap = taskForm.elements.type.value === 'uap';
     taskForm.elements.focus.hidden = focusLabel.hidden = !history;
+    focusLabel.textContent = uap ? 'Case focus (optional)' : 'Weekly focus (optional)';
+    taskForm.elements.focus.placeholder = uap ? 'e.g. Navy footage' : 'e.g. Ancient inventions';
     customTaskNote.hidden = history;
     removePresetButton.hidden = !selectedTaskPreset();
     taskForm.elements.role.disabled = history;
     if (history) taskForm.elements.role.value = 'Research';
   }
   taskForm.elements.type.addEventListener('change', () => {
-    const history = taskForm.elements.type.value === 'history';
+    const builtIn = taskForm.elements.type.value;
+    const history = builtIn === 'history' || builtIn === 'uap';
     const preset = selectedTaskPreset();
     taskForm.elements.title.setCustomValidity('');
     taskForm.elements.description.setCustomValidity('');
-    taskForm.elements.title.value = history ? 'Weekly History Shorts' : preset?.title ?? '';
-    taskForm.elements.description.value = history ? historyPrompt : preset?.description ?? '';
+    taskForm.elements.title.value = history ? (builtIn === 'uap' ? uapPreset.textContent : historyPreset.textContent) : preset?.title ?? '';
+    taskForm.elements.description.value = history ? (builtIn === 'uap' ? uapPrompt : historyPrompt) : preset?.description ?? '';
     if (preset) taskForm.elements.role.value = preset.role;
     updateTaskForm();
   });
@@ -113,8 +104,8 @@ export function createUI({ tasks, selectAgent, setStatus, addAgent, editAgent, r
       taskForm.reportValidity();
       return;
     }
-    if (values.type === 'history') {
-      if (values.focus.trim()) values.description = `${values.description.trim().slice(0, 1810)}\n\nWeekly focus: ${values.focus.trim()}`;
+    if (['history', 'uap'].includes(values.type)) {
+      if (values.focus.trim()) values.description = `${values.description.trim().slice(0, 1810)}\n\nFocus: ${values.focus.trim()}`;
     }
     const savePreset = values.type === 'custom';
     if (selectedTaskPreset()) values.type = 'custom';
@@ -134,7 +125,10 @@ export function createUI({ tasks, selectAgent, setStatus, addAgent, editAgent, r
     const card = node('article', 'agent-card');
     const button = node('button', 'agent-select');
     button.type = 'button';
-    button.addEventListener('click', () => selectAgent(agent.id));
+    button.addEventListener('click', () => {
+      taskWorkspace.showOffice();
+      selectAgent(agent.id);
+    });
     const icon = node('span', 'role-icon', roles[agent.role].icon);
     icon.style.setProperty('--role-color', roles[agent.role].color);
     icon.setAttribute('aria-hidden', 'true');
@@ -152,18 +146,33 @@ export function createUI({ tasks, selectAgent, setStatus, addAgent, editAgent, r
     select.append(...Object.keys(statuses).map(option));
     select.addEventListener('change', () => setStatus(agent.id, select.value));
     status.append(dot, select);
-    const persona = node('p', 'agent-persona', personalityFor(agent).label);
     const taskSlot = node('p', 'task');
-    details.append(persona, activity, taskSlot);
+    details.append(activity, taskSlot);
     const actions = node('div', 'agent-actions');
     const chat = node('button', 'chat-button', 'Chat');
     chat.type = 'button';
     chat.setAttribute('aria-label', `Chat with ${agent.name}`);
     chat.addEventListener('click', () => openChat(agent));
-    actions.append(status, chat, taskButton('Edit', () => openAgentForm(agent)),
-      taskButton('Remove', () => {
+    const menu = node('details', 'agent-menu');
+    const trigger = node('summary', 'chat-button', '⋯');
+    const menuActions = node('div', 'agent-menu-actions');
+    menuActions.append(taskButton('Edit', () => {
+      menu.open = false;
+      openAgentForm(agent);
+    }), taskButton('Remove', () => {
+        menu.open = false;
+        trigger.focus({ preventScroll: true });
         if (window.confirm(`Remove ${agent.name} from the office?`)) removeAgent(agent.id);
       }));
+    menu.append(trigger, menuActions);
+    menu.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && menu.open) {
+        event.stopPropagation();
+        menu.open = false;
+        trigger.focus();
+      }
+    });
+    actions.append(status, chat, menu);
     details.append(actions);
     card.append(button, details);
     list.append(card);
@@ -213,138 +222,14 @@ export function createUI({ tasks, selectAgent, setStatus, addAgent, editAgent, r
     dialog.close();
   });
   presets.forEach((button) => button.addEventListener('click', () => setPreset(button.dataset.view)));
-
-  function updateTaskProgress(tasks) {
-    for (const task of tasks) {
-      const label = progressLabels.get(task.id);
-      if (label) label.textContent = `${Math.floor(task.progress)}%`;
+  document.addEventListener('click', (event) => {
+    for (const menu of list.querySelectorAll('.agent-menu[open]')) {
+      if (!menu.contains(event.target)) menu.open = false;
     }
-  }
-
-  function taskButton(label, action) {
-    const button = node('button', 'chat-button', label);
-    button.type = 'button';
-    button.addEventListener('click', action);
-    return button;
-  }
-
-  function linkList(items) {
-    const list = node('ul', 'brief-links');
-    for (const item of items) {
-      const url = publicLink(item.url);
-      if (!url) continue;
-      const link = node('a', '', item.title);
-      link.href = url;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      const entry = node('li', '');
-      entry.append(link);
-      if (item.license) entry.append(` · ${item.license} · ${item.credit}`);
-      list.append(entry);
-    }
-    return list;
-  }
-
-  function showBrief(artifacts) {
-    const { brief } = artifacts;
-    const details = node('details', 'history-brief');
-    const shots = node('ol', '');
-    shots.append(...brief.shots.map((shot) => node('li', '', shot)));
-    details.append(node('summary', '', 'View video brief'),
-      node('h4', '', 'Hook'), node('p', '', brief.hook),
-      node('h4', '', 'Narration'), node('p', '', brief.script),
-      node('h4', '', 'Shot list'), shots,
-      node('h4', '', 'Historical sources'), linkList(brief.sources),
-      node('h4', '', 'Visuals and credits'), linkList(brief.visuals));
-    if (brief.uncertainty) details.append(node('h4', '', 'Historical uncertainty'), node('p', '', brief.uncertainty));
-    return details;
-  }
-
-  function revisionForm(task) {
-    const form = node('form', 'brief-revision');
-    form.hidden = true;
-    const label = node('label', '', 'What should the researcher change?');
-    const feedback = node('textarea', '');
-    feedback.required = true;
-    feedback.maxLength = 1000;
-    feedback.addEventListener('input', () => feedback.setCustomValidity(''));
-    const submit = node('button', 'chat-button', 'Send feedback');
-    submit.type = 'submit';
-    label.append(feedback);
-    form.append(label, submit);
-    form.addEventListener('submit', (event) => {
-      event.preventDefault();
-      if (!feedback.value.trim()) {
-        feedback.setCustomValidity('Enter revision notes.');
-        feedback.reportValidity();
-        return;
-      }
-      reviewTask(task.id, false, feedback.value);
-    });
-    return { form, feedback };
-  }
+  });
 
   return {
-    updateTaskProgress,
-    renderTasks(tasks, agents) {
-      progressLabels.clear();
-      taskList.replaceChildren(...tasks.map((task) => {
-        const row = node('li', 'task-row');
-        const assignee = agents.find((agent) => agent.id === task.assigneeId);
-        row.append(node('strong', '', task.title), taskChip(task),
-          node('span', 'task-meta', `${taskRole(task)} · ${assignee?.name ?? (task.assigneeId ? 'Removed agent' : 'Unassigned')}`));
-        if (task.artifacts.brief) row.append(showBrief(task.artifacts));
-        else if (task.description) row.append(node('p', 'task-description', task.description));
-        if (task.artifacts.video) row.append(showVideo(task.artifacts.video));
-        if (task.artifacts.error) row.append(node('p', 'task-description', task.artifacts.error));
-        if (canRemoveTask(task, tasks)) {
-          const remove = taskButton('Remove', () => {
-            if (window.confirm(`Remove “${task.title}” from the task list?`)) removeTask(task.id);
-          });
-          remove.setAttribute('aria-label', `Remove task ${task.title}`);
-          row.append(remove);
-        }
-        if (task.artifacts.kind === 'history-brief' && task.status === 'done') {
-          const childBusy = tasks.some((child) => child.parentId === task.id && isVideoTask(child) &&
-            ['queued', 'in_progress'].includes(child.status));
-          const video = taskButton('Make video', () => openVideo(task));
-          video.disabled = childBusy;
-          row.append(video);
-          if (countShortsImages(task.artifacts.brief.visuals) < minimumShortsImages) {
-            const moreImages = taskButton('Find more images', () => findMoreImages(task.id));
-            moreImages.disabled = childBusy;
-            row.append(moreImages);
-          }
-        }
-        if (task.status === 'in_progress') {
-          const history = isHistoryTask(task);
-          const video = isVideoTask(task);
-          const label = node('span', 'task-progress', history ? 'Checking sources and drafting…' : video ? 'Rendering locally…' : '');
-          if (!history && !video) progressLabels.set(task.id, label);
-          row.append(label);
-        }
-        if (task.status === 'queued' || (task.status === 'failed' && (isHistoryTask(task) || isVideoTask(task)))) {
-          const start = taskButton(task.status === 'failed' ? 'Retry' : 'Start', () => startTask(task.id));
-          start.disabled = !agents.some((agent) => canAssignTask({ ...task, status: 'queued' }, agent, tasks)) ||
-            (isVideoTask(task) && tasks.some((other) => isVideoTask(other) && other.status === 'in_progress'));
-          row.append(start);
-        } else if (task.status === 'needs_review') {
-          row.append(taskButton('Approve', () => reviewTask(task.id, true)));
-          if (task.artifacts.kind === 'history-brief') {
-            const { form, feedback } = revisionForm(task);
-            row.append(taskButton('Request changes', () => {
-              form.hidden = false;
-              feedback.focus();
-            }), form);
-          } else {
-            row.append(taskButton('Request changes', () => reviewTask(task.id, false)));
-          }
-        }
-        return row;
-      }));
-      if (!tasks.length) taskList.append(node('li', 'task-meta', 'No tasks yet.'));
-      updateTaskProgress(tasks);
-    },
+    ...taskWorkspace,
     setActivity(id, label) {
       const entry = cards.get(id);
       if (entry) entry.activity.textContent = label;
@@ -371,7 +256,8 @@ export function createUI({ tasks, selectAgent, setStatus, addAgent, editAgent, r
         icon.style.setProperty('--role-color', role.color);
         button.querySelector('.agent-name').textContent = agent.name;
         button.querySelector('.agent-role').textContent = agent.role;
-        card.querySelector('.agent-persona').textContent = personalityFor(agent).label;
+        button.setAttribute('aria-label', offFloor ? `${agent.name}, off floor` : `Follow ${agent.name}`);
+        card.querySelector('.agent-menu summary').setAttribute('aria-label', `Actions for ${agent.name}`);
         card.querySelector('.chat-button').setAttribute('aria-label', `Chat with ${agent.name}`);
         select.setAttribute('aria-label', `Status for ${agent.name}`);
         select.value = agent.status;
@@ -396,35 +282,6 @@ export function createUI({ tasks, selectAgent, setStatus, addAgent, editAgent, r
       presets.forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.view === view)));
     },
   };
-}
-
-function showVideo({ mediaId, duration, credits }) {
-  const details = node('details', 'history-brief video-preview');
-  details.append(node('summary', '', `Preview video · ${Math.round(duration)} sec`));
-  const video = node('video', '');
-  video.controls = true;
-  video.playsInline = true;
-  video.preload = 'none';
-  video.src = `/api/shorts/video/${encodeURIComponent(mediaId)}`;
-  const download = node('a', '', 'Download MP4');
-  download.href = video.getAttribute('src');
-  download.download = 'history-short.mp4';
-  details.append(video, download, node('h4', '', 'Image credits'));
-  const list = node('ul', 'brief-links');
-  for (const { title, url, credit, license } of credits) {
-    const item = node('li', '', `${title} · ${credit} · ${license}`);
-    const safe = publicLink(url);
-    if (safe) {
-      const link = node('a', '', 'Source');
-      link.href = safe;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      item.append(' · ', link);
-    }
-    list.append(item);
-  }
-  details.append(list);
-  return details;
 }
 
 function createVideoDialog(makeVideo) {
@@ -474,7 +331,7 @@ function createVideoDialog(makeVideo) {
         }
       }
       const voice = form.elements.voice.value;
-      makeVideo(briefId, { narration: voice === 'energetic' ? voice : voice === 'local', musicId });
+      makeVideo(briefId, { narration: ['energetic', 'kokoro'].includes(voice) ? voice : voice === 'local', musicId });
       dialog.close();
     } catch (error) {
       status.textContent = error instanceof SyntaxError

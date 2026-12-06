@@ -1,4 +1,6 @@
 import { countShortsImages, minimumShortsImages, publicLink } from '../src/history-shorts.js';
+import { makeStoryboard, readStoryboard } from './shorts-storyboard.js';
+import { visualPreview } from '../src/shorts-edits.js';
 
 const userAgent = 'AIStudioHistoryShorts/1.0 (local historical research tool)';
 
@@ -11,6 +13,14 @@ const plainText = (value, max) => field(typeof value === 'string' ? value.replac
 function withOpening(text) {
   const rest = text.replace(/^["“']?did\s+you\s+know\b(?:\s+that\b)?[?!.:,\s]*/i, '').trim();
   return rest ? `Did you know? ${rest[0].toUpperCase()}${rest.slice(1)}` : '';
+}
+
+function copiesEvidence(script, sources) {
+  const normalize = (text) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const tokens = normalize(script);
+  const passages = sources.map(({ excerpt }) => ` ${normalize(excerpt).join(' ')} `);
+  return tokens.some((_, index) => index + 12 <= tokens.length &&
+    passages.some((passage) => passage.includes(` ${tokens.slice(index, index + 12).join(' ')} `)));
 }
 
 function readBrief(value, minimumImages = minimumShortsImages) {
@@ -29,11 +39,15 @@ function readBrief(value, minimumImages = minimumShortsImages) {
     const url = publicLink(visual?.url);
     const license = field(visual?.license, 140);
     const credit = field(visual?.credit, 220);
-    return title && url && license && credit ? [{ title, url, license, credit }] : [];
+    const preview = visualPreview(visual?.preview);
+    return title && url && license && credit ? [{ title, url, license, credit, ...(preview && { preview }) }] : [];
   }) : [];
   if (!title || !topicKey(topic) || !hook || !script || !shots.length ||
     new Set(sources.map(({ url }) => url)).size < 2 || countShortsImages(visuals) < minimumImages) return null;
-  return { title, topic, hook, script, shots, sources, visuals, uncertainty: field(value.uncertainty, 500) };
+  const brief = { title, topic, hook, script, shots, sources, visuals, uncertainty: field(value.uncertainty, 500),
+    question: field(value.question, 180), takeaway: field(value.takeaway, 250) };
+  const storyboard = readStoryboard({ ...brief, storyboard: value.storyboard });
+  return storyboard.length ? { ...brief, storyboard } : brief;
 }
 
 async function draftJSON(request, endpoint, apiKey, instruction, input) {
@@ -68,11 +82,12 @@ async function findEvidence(request, query, visualQuery, sourceQuery, addImages)
   });
   const findImages = (search) => mediaWiki('commons.wikimedia.org', {
     gsrsearch: search, gsrnamespace: '6', gsrlimit: '20', prop: 'imageinfo',
-    iiprop: 'url|mime|extmetadata', iiextmetadatafilter: 'LicenseShortName|Artist|Attribution|Credit',
+    iiprop: 'url|mime|extmetadata', iiurlwidth: '640',
+    iiextmetadatafilter: 'LicenseShortName|Artist|Attribution|Credit|ImageDescription',
   });
   const [encyclopedia, papers, images] = await Promise.allSettled([
     mediaWiki('en.wikipedia.org', {
-      gsrsearch: query, gsrnamespace: '0', gsrlimit: '3', prop: 'extracts|info',
+      gsrsearch: query, gsrnamespace: '0', gsrlimit: '3', prop: 'extracts|info|coordinates',
       inprop: 'url', exintro: '1', explaintext: '1', exlimit: 'max', exchars: '1400',
     }),
     addImages ? Promise.resolve() : lookup(request, 'https://api.crossref.org/works', {
@@ -90,6 +105,11 @@ async function findEvidence(request, query, visualQuery, sourceQuery, addImages)
       title: field(paper.title?.[0], 180), url: publicLink(paper.URL), excerpt: plainText(paper.abstract, 1600),
     })),
   ].filter(({ title, url, excerpt }) => title && url && excerpt);
+  const locations = articles.flatMap((page) => {
+    const location = page.coordinates?.find((coordinate) => coordinate.primary === true || coordinate.primary === '');
+    const sourceUrl = publicLink(page.fullurl);
+    return location && sourceUrl ? [{ name: page.title, lat: location.lat, lon: location.lon, sourceUrl }] : [];
+  });
   const licensedVisuals = (pages) => pages.flatMap((page) => {
     const image = page.imageinfo?.[0];
     const metadata = image?.extmetadata;
@@ -98,17 +118,19 @@ async function findEvidence(request, query, visualQuery, sourceQuery, addImages)
     const url = publicLink(image?.descriptionurl);
     const title = field(page.title?.replace(/^File:/, ''), 180);
     const supported = /^(Public domain|CC0(?: 1\.0)?|CC BY(?:-SA)? [234]\.\d)$/i.test(license);
+    const description = plainText(metadata?.ImageDescription?.value, 280);
+    const document = /\b(document|manuscript|newspaper|gazette|letter|transcript|broadside|facsimile)\b/i.test(`${title} ${description}`);
     return supported && credit && url && title && ['image/jpeg', 'image/png'].includes(image.mime) ?
-      [{ title, url, license, credit }] : [];
+      [{ title, url, license, credit, description, document, preview: visualPreview(image.thumburl) }] : [];
   });
   let visuals = licensedVisuals(images.value?.query?.pages ?? []);
-  if (countShortsImages(visuals) < minimumShortsImages) {
+  if (countShortsImages(visuals) < 5) {
     const fallbackSearch = articles[0]?.title || query;
     const [fallback] = await Promise.allSettled([findImages(fallbackSearch)]);
     const extra = licensedVisuals(fallback.value?.query?.pages ?? []);
     visuals = [...new Map([...visuals, ...extra].map((image) => [image.url, image])).values()];
   }
-  return { sources, visuals: visuals.slice(0, 16) };
+  return { sources, visuals: visuals.slice(0, 16), locations };
 }
 
 export async function runHistoryResearch({ body, apiKey, endpoint, request }) {
@@ -152,7 +174,7 @@ export async function runHistoryResearch({ body, apiKey, endpoint, request }) {
       if (searched.has(searchKey)) continue;
       searched.add(searchKey);
       checkedTopics.push(topic);
-      const { sources, visuals } = await findEvidence(request, query, visualQuery, field(idea?.sourceQuery, 120), addImages);
+      const { sources, visuals, locations } = await findEvidence(request, query, visualQuery, field(idea?.sourceQuery, 120), addImages);
       if (!addImages && sources.length < 2) {
         skipped.sources++;
         continue;
@@ -166,22 +188,36 @@ export async function runHistoryResearch({ body, apiKey, endpoint, request }) {
         'If the proposed angle is too specific, tell a simpler surprising fact about the same subject supported by two independent sources. Return null if the evidence is still insufficient.',
         'Return one JSON object with title, hook, script (30–45 seconds including the hook), shots (array of strings),',
         'Start both the hook and script with the exact phrase "Did you know?" followed by the surprising fact.',
+        'Write an original script in your own words. Use sources to verify facts. Do not copy or closely paraphrase articles, existing videos, or transcripts.',
+        'Supply question (one specific question this episode answers) and takeaway (what the viewer learns beyond the source material). Make the story answer that question.',
         'uncertainty (string), sourceIndexes and visualIndexes (arrays of zero-based indexes into the supplied lists).',
-        'Cite at least two relevant references and select at least two distinct images. A relevant map, period illustration, or surviving object can give context. Paraphrase the evidence and flag disputed claims.',
+        'Cite two relevant references and aim for four or five useful licensed images. Two are enough when more would be filler. Look for relevant maps, period illustrations, archival documents, and surviving objects as alternatives to photos.',
+        'Add storyboard: an array of 3–7 ordered objects with kind (photo, document, map, timeline, or comparison), cue (the exact first 3–6 words of the narration beat), purpose (what this beat teaches), sourceIndex (from sourceIndexes), visualIndex (from visualIndexes), optional motion (hold, zoom-in, zoom-out), callout, and sound (tick or reveal, no more than two).',
+        'For a timeline, supply entries (two or three chronological {label,detail} pairs). For a comparison, supply two entries. Use a cited source. Keep entries short and supported by that source.',
+        'Begin the first cue at the start of the script. Cut at changes in the story, hold on documents long enough to read, and reserve one sound for the main reveal.',
+        'Use document only for image entries marked document. Use map only with a relevant locationIndex from the supplied locations, and include its linked source in sourceIndexes. Do not propose routes, invented coordinates, or alleged document lines.',
         'If addImages is true, the previous brief already has sources. Keep its story and update the shots to use the selected images.',
-      ].join(' '), { prompt, topic, sources, visuals, previous, feedback, addImages });
+      ].join(' '), { prompt, topic, sources, visuals, locations, previous, feedback, addImages });
       if (!draft) {
         skipped.draft++;
         continue;
       }
       const pick = (items, indexes) => Array.isArray(indexes)
         ? [...new Set(indexes)].filter(Number.isInteger).map((index) => items[index]).filter(Boolean) : [];
+      const selected = pick(visuals, draft.visualIndexes);
+      const selectedVisuals = addImages && previous ?
+        [...new Map([...selected, ...previous.visuals].map((visual) => [visual.url, visual])).values()].slice(0, 5) : selected.slice(0, 5);
+      if (addImages && previous && countShortsImages(selectedVisuals) <= countShortsImages(previous.visuals)) {
+        skipped.images++;
+        continue;
+      }
       const brief = readBrief({
         ...draft, ...(addImages && previous && {
           title: previous.title, hook: previous.hook, script: previous.script, uncertainty: previous.uncertainty,
+          question: previous.question || draft.question, takeaway: previous.takeaway || draft.takeaway,
         }),
         topic, sources: addImages && previous ? previous.sources : pick(sources, draft.sourceIndexes),
-        visuals: pick(visuals, draft.visualIndexes),
+        visuals: selectedVisuals,
       });
       if (!brief) {
         skipped.draft++;
@@ -189,7 +225,11 @@ export async function runHistoryResearch({ body, apiKey, endpoint, request }) {
       }
       brief.hook = withOpening(brief.hook);
       brief.script = withOpening(brief.script);
-      if (!brief.hook || !brief.script) continue;
+      if (!brief.hook || !brief.script || (!addImages && copiesEvidence(brief.script, sources))) {
+        skipped.draft++;
+        continue;
+      }
+      brief.storyboard = makeStoryboard(brief, draft.storyboard, visuals, locations, sources);
       briefs.push(brief);
       known.add(topicKey(topic));
       if (briefs.length === count) return { status: 200, briefs: [...pending, ...briefs] };

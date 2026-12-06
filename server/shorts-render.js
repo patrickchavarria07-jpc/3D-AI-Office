@@ -4,8 +4,13 @@ import { mkdir, readFile, readdir, rename, rmdir, unlink, writeFile } from 'node
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { existsSync } from 'node:fs';
-import { countShortsImages, minimumShortsImages } from '../src/history-shorts.js';
+import { countShortsImages, minimumShortsImages, publicLink } from '../src/history-shorts.js';
 import { generateShortsSpeech } from './shorts-speech.js';
+import { generateKokoroSpeech, timeKokoroCaptions } from './kokoro-speech.js';
+import { buildTimeline, captionSegments, cueAudio, readStoryboard } from './shorts-storyboard.js';
+import land from './natural-earth-land.json' with { type: 'json' };
+import { getUapRelease } from './uap-research.js';
+import { replayPlan } from '../src/shorts-edits.js';
 
 const exec = promisify(execFile);
 const userAgent = 'AIStudioHistoryShorts/1.0 (local historical video maker)';
@@ -103,16 +108,13 @@ export async function downloadVisuals(visuals, cwd, signal, request) {
     await writeFile(join(cwd, name), file.bytes);
     images.push({
       name, title: title.slice(5), license,
+      briefUrl: publicLink(visuals.find((visual) => commonsTitle(visual?.url) === original)?.url),
       credit: credit.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 500),
       url: image.descriptionurl,
     });
   }
   if (!images.length) throw new Error('No supported Commons images with license and credit information could be downloaded.');
   return images;
-}
-
-function captionLines(script) {
-  return script.match(/\S+(?:\s+\S+){0,6}/g) ?? [];
 }
 
 function wavSeconds(bytes) {
@@ -133,14 +135,63 @@ function timestamp(seconds) {
   return `${Math.floor(ticks / 360000)}:${String(Math.floor(ticks / 6000) % 60).padStart(2, '0')}:${String(Math.floor(ticks / 100) % 60).padStart(2, '0')}.${String(ticks % 100).padStart(2, '0')}`;
 }
 
-function makeSubtitles(title, lines, timings, duration) {
+const mapPoint = (lon, lat) => [Math.round(540 + lon * 2.55), Math.round(900 - lat * 2.55)];
+const coastline = land.map((ring) => ring.map(([lon, lat]) => mapPoint(lon / 10, lat / 10).join(' '))
+  .join(' l '));
+
+function makeSubtitles(title, lines, timings, duration, scenes, closingIndex = -1, closingStart = 0) {
   const escape = (text) => text.replace(/[{}\\]/g, '').replace(/\s+/g, ' ').trim();
-  const events = [`Dialogue: 0,${timestamp(0)},${timestamp(Math.min(4, duration))},Title,,0,0,0,,${escape(title)}`];
+  const event = (layer, start, end, style, text) =>
+    `Dialogue: ${layer},${timestamp(start)},${timestamp(end)},${style},,0,0,0,,${text}`;
+  const events = [event(2, 0, Math.min(3, duration), 'Title', escape(title))];
   let start = 0;
   for (let i = 0; i < lines.length; i++) {
+    if (i === closingIndex) start = closingStart;
     const end = start + timings[i];
-    events.push(`Dialogue: 0,${timestamp(start)},${timestamp(end)},Caption,,0,0,0,,${escape(lines[i])}`);
+    events.push(event(3, start, end, 'Caption', escape(lines[i])));
     start = end;
+  }
+  for (const scene of scenes) {
+    if (scene.kind === 'source' || scene.kind === 'intro') {
+      if (scene.kind === 'source') events.push(event(2, scene.start, scene.end, 'Callout', 'Official source footage'));
+      events.push(event(2, scene.start, scene.end, 'MapCredit', escape(scene.credit)));
+    }
+    if (scene.kind === 'closing') {
+      events.push(event(2, scene.start, scene.end, 'Callout',
+        String.raw`{\an5\pos(540,900)\fad(160,170)}` + 'Case assessment'));
+    }
+    if (scene.kind === 'replay' || scene.kind === 'freeze') {
+      events.push(event(2, scene.start, scene.end, 'Title', 'Replay'));
+      events.push(event(2, scene.start, scene.end, 'MapCredit', escape(scene.credit)));
+      if (scene.kind === 'freeze' && scene.annotation) {
+        events.push(event(2, scene.start, scene.end, 'Callout',
+          String.raw`{\an8\pos(540,430)}` + escape(scene.annotation)));
+      }
+    }
+    if (scene.kind === 'timeline' || scene.kind === 'comparison') {
+      events.push(event(2, scene.start, scene.end, 'Title', scene.kind === 'timeline' ? 'Timeline' : 'Comparison'));
+      scene.entries.forEach(({ label, detail }, index) => {
+        const y = 610 + index * 230;
+        events.push(event(2, scene.start, scene.end, 'Callout',
+          String.raw`{\an8\pos(540,${y})\fs54}` + escape(label)));
+        events.push(event(2, scene.start, scene.end, 'Callout',
+          String.raw`{\an8\pos(540,${y + 77})\fs40\1c&HFFFFFF&}` + escape(detail)));
+      });
+    }
+    if (scene.kind === 'map') {
+      const [x, y] = mapPoint(scene.location.lon, scene.location.lat);
+      const draw = (layer, path, color) => event(layer, scene.start, scene.end, 'Callout',
+        String.raw`{\an7\pos(0,0)\bord0\shad0\1c&H${color}&\p1}` + path + String.raw`{\p0}`);
+      for (const ring of coastline) events.push(draw(0, `m ${ring}`, '827D53'));
+      events.push(draw(1, `m ${x} ${y - 19} l ${x + 19} ${y} l ${x} ${y + 19} l ${x - 19} ${y}`, '83EBCA'));
+      events.push(event(2, scene.start, scene.end, 'Callout',
+        String.raw`{\an8\pos(540,1190)}` + escape(scene.location.name)));
+      events.push(event(2, scene.start, scene.end, 'MapCredit', 'Location map · Natural Earth'));
+    }
+    if (scene.callout) {
+      events.push(event(2, scene.start, scene.end, 'Callout',
+        String.raw`{\an8\move(540,460,540,420,0,260)\fad(140,120)}` + escape(scene.callout)));
+    }
   }
   return `[Script Info]
 ScriptType: v4.00+
@@ -152,6 +203,8 @@ WrapStyle: 0
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Title,Arial,74,&H00FFFFFF,&H00FFFFFF,&H00151822,&H00151822,-1,0,0,0,100,100,0,0,3,10,0,8,100,100,160,1
 Style: Caption,Arial,64,&H00FFFFFF,&H00FFFFFF,&H00151822,&H00151822,-1,0,0,0,100,100,0,0,3,10,0,2,90,150,265,1
+Style: Callout,Arial,58,&H0083EBCA,&H00FFFFFF,&H00151822,&H00151822,-1,0,0,0,100,100,0,0,3,8,0,8,100,130,400,1
+Style: MapCredit,Arial,29,&H00D5C2AC,&H00FFFFFF,&H00151822,&H00151822,0,0,0,0,100,100,0,0,1,0,0,2,90,90,510,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -161,8 +214,9 @@ ${events.join('\n')}
 
 export async function renderShort({ body, root, mediaId, signal, apiKey, request = fetch }) {
   const { brief, narration, musicId } = body;
+  const uap = brief?.kind === 'uap';
   if (typeof brief?.title !== 'string' || typeof brief.script !== 'string' ||
-    !brief.script.trim() || !Array.isArray(brief.visuals) || brief.script.length > 1600) {
+    !brief.script.trim() || (!uap && !Array.isArray(brief.visuals)) || brief.script.length > 1600) {
     throw new Error('The render needs an approved brief with a title, narration script, and visuals.');
   }
   const localBinary = join(root, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
@@ -170,14 +224,44 @@ export async function renderShort({ body, root, mediaId, signal, apiKey, request
   const cwd = join(root, `work-${mediaId}`);
   await mkdir(cwd);
   try {
-    const images = await downloadVisuals(brief.visuals, cwd, signal, request);
-    if (countShortsImages(brief.visuals) >= minimumShortsImages && images.length < minimumShortsImages) {
+    const images = uap ? [] : await downloadVisuals(brief.visuals, cwd, signal, request);
+    if (!uap && countShortsImages(brief.visuals) >= minimumShortsImages && images.length < minimumShortsImages) {
       throw new Error('Only one image from the brief could be downloaded. Retry the render or ask Research for updated image links.');
     }
-    const lines = captionLines(brief.script);
+    const storyboard = uap ? [] : readStoryboard(brief);
+    const segments = captionSegments(brief.script, storyboard);
+    const lines = segments.map(({ text }) => text);
+    const setupCount = lines.length;
+    const release = uap ? await getUapRelease(brief.footage?.id, request, signal) : null;
+    const replay = replayPlan(brief.replay, release);
+    if (replay) lines.push(...captionSegments(replay.explanation, []).map(({ text }) => text));
+    const replayCount = lines.length;
+    if (uap && typeof brief.closing === 'string') {
+      lines.push(...captionSegments(brief.closing.slice(0, 130), []).map(({ text }) => text));
+    }
     const options = { cwd, signal, windowsHide: true, maxBuffer: 1024 * 1024 };
     let timings = lines.map((line) => line.split(/\s+/).length * 0.43);
-    if (narration === 'energetic') {
+    if (narration === 'kokoro') {
+      const setup = await generateKokoroSpeech(brief.script, signal);
+      await writeFile(join(cwd, 'narration.wav'), setup.wav);
+      timings = timeKokoroCaptions(lines.slice(0, setupCount), setup.samples, setup.sampleRate);
+      const closing = lines.slice(setupCount);
+      if (closing.length) {
+        const speech = await generateKokoroSpeech(closing.join(' '), signal);
+        await writeFile(join(cwd, 'closing.wav'), speech.wav);
+        timings.push(...timeKokoroCaptions(closing, speech.samples, speech.sampleRate));
+      }
+    } else if (narration === 'energetic' && uap) {
+      timings = [];
+      for (const [index, line] of lines.entries()) {
+        const audio = await generateShortsSpeech(line, apiKey, signal, request,
+          'Clear, brisk documentary narration. Keep the voice consistent, with no extra pauses or words.');
+        const seconds = wavSeconds(audio);
+        if (seconds <= 0 || seconds > 35) throw new Error('The narrator returned an invalid caption audio segment.');
+        timings.push(seconds);
+        await writeFile(join(cwd, `voice-${index}.wav`), audio);
+      }
+    } else if (narration === 'energetic') {
       const audio = await generateShortsSpeech(brief.script, apiKey, signal, request);
       const seconds = wavSeconds(audio);
       if (seconds <= 0 || seconds > 180) throw new Error('Gemini returned an invalid narration duration.');
@@ -197,42 +281,131 @@ export async function renderShort({ body, root, mediaId, signal, apiKey, request
       }
       const voices = await Promise.all(lines.map((_, index) => readFile(join(cwd, `voice-${index}.wav`))));
       timings = voices.map(wavSeconds);
-      await writeFile(join(cwd, 'voice.txt'), lines.map((_, index) => `file voice-${index}.wav`).join('\n'));
     }
-    const duration = Math.max(1, timings.reduce((total, seconds) => total + seconds, 0) + 0.6);
-    await writeFile(join(cwd, 'captions.ass'), makeSubtitles(brief.title.slice(0, 100), lines, timings, duration));
+    const hasClosingVoice = Boolean(uap && narration && lines.length > setupCount);
+    if (narration && narration !== 'kokoro' && (uap || narration !== 'energetic')) {
+      const entries = lines.map((_, index) => `file voice-${index}.wav`);
+      await writeFile(join(cwd, 'voice.txt'), entries.slice(0, setupCount).join('\n'));
+      if (hasClosingVoice) await writeFile(join(cwd, 'closing-voice.txt'), entries.slice(setupCount).join('\n'));
+    }
+    const setupSeconds = Math.ceil(Math.max(1, timings.slice(0, setupCount).reduce((total, seconds) => total + seconds, 0) +
+      (uap ? 0 : 0.6)) * 30) / 30;
+    let duration = setupSeconds;
+    let sourceAudio = false;
+    if (release) {
+      const response = await request(release.media, { signal, redirect: 'error' });
+      if (!response.ok || !response.body) {
+        throw new Error('The official DVIDS player file could not be downloaded.');
+      }
+      const limit = 100 * 1024 * 1024;
+      if (Number(response.headers.get('content-length')) > limit) {
+        await response.body.cancel();
+        throw new Error('The official DVIDS player file is too large for a local render.');
+      }
+      const bytes = await readLimited(response.body, limit);
+      if (bytes.toString('ascii', 4, 8) !== 'ftyp') throw new Error('DVIDS did not return an MP4 file.');
+      await writeFile(join(cwd, 'source.mp4'), bytes);
+      try {
+        await exec(ffmpeg, ['-v', 'error', '-nostdin', '-ss', String(release.start), '-i', 'source.mp4',
+          '-t', String(release.end - release.start), '-map', '0:a:0', 'source-audio.wav'], options);
+        sourceAudio = true;
+      } catch (error) {
+        signal.throwIfAborted();
+        if (!/matches no streams|does not contain any stream/i.test(error.stderr ?? '')) throw error;
+      }
+    }
+    const clipEnd = release ? setupSeconds + release.end - release.start : 0;
+    const replaySeconds = replay ? timings.slice(setupCount, replayCount).reduce((total, seconds) => total + seconds, 0) : 0;
+    const closingStart = clipEnd + replaySeconds;
+    if (release) duration = closingStart + Math.max(3,
+      timings.slice(replayCount).reduce((total, seconds) => total + seconds, 0) + 0.5);
+    const leadIn = replay ? Math.min(1.5, replay.freezeAt - release.start, replaySeconds * 0.35) : 0;
+    const timeline = release ? [
+      { kind: 'intro', start: 0, end: setupSeconds, credit: release.credit },
+      { kind: 'source', start: setupSeconds, end: clipEnd, credit: release.credit },
+      ...(replay ? [
+        { kind: 'replay', start: clipEnd, end: clipEnd + leadIn, seek: replay.freezeAt - leadIn, credit: release.credit },
+        { kind: 'freeze', start: clipEnd + leadIn, end: closingStart, seek: replay.freezeAt,
+          annotation: replay.annotation, marker: replay.marker, credit: release.credit },
+      ] : []),
+      { kind: 'closing', start: closingStart, end: duration },
+    ] : buildTimeline(storyboard, segments, timings, duration, images);
+    const scenes = timeline.filter((scene) =>
+      Math.round(scene.end * 30) > Math.round(scene.start * 30));
+    await writeFile(join(cwd, 'captions.ass'), makeSubtitles(brief.title.slice(0, 100), lines, timings, duration, scenes,
+      uap ? setupCount : -1, clipEnd));
 
-    const slideFrames = Math.ceil(duration * 30 / images.length);
-    const inputs = images.flatMap(({ name }) => ['-i', name]);
-    const videoFilters = images.map((_, index) => {
+    const isFootage = (scene) => ['source', 'intro', 'replay', 'freeze'].includes(scene.kind);
+    const inputs = scenes.flatMap((scene) => {
+      if (isFootage(scene)) return ['-ss', String(scene.seek ?? release.start), '-i', 'source.mp4'];
+      return scene.image ? ['-i', scene.image.name] : ['-f', 'lavfi', '-i', 'color=c=0x162438:s=1080x1920:r=30'];
+    });
+    const videoFilters = scenes.map((scene, index) => {
+      const slideFrames = Math.max(1, Math.round(scene.end * 30) - Math.round(scene.start * 30));
+      if (isFootage(scene)) {
+        const timing = ['intro', 'freeze'].includes(scene.kind) ? `trim=end_frame=1,tpad=stop_mode=clone:stop=${slideFrames - 1}` :
+          `trim=end_frame=${slideFrames}`;
+        const marker = scene.marker ? `drawbox=x=max(0\\,min(iw-44\\,iw*${scene.marker.x / 100}-22)):y=max(0\\,min(ih-44\\,ih*${scene.marker.y / 100}-22)):w=44:h=44:color=0xefbf75:t=5,` : '';
+        return `[${index}:v]fps=30,${timing},setpts=PTS-STARTPTS,scale=1080:1550:force_original_aspect_ratio=decrease:force_divisible_by=2,${marker}pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=0x101820,setsar=1,format=yuv420p[v${index}]`;
+      }
+      if (!scene.image) return `[${index}:v]trim=end_frame=${slideFrames},setsar=1,format=yuv420p[v${index}]`;
       const progress = `on/${Math.max(1, slideFrames - 1)}`;
-      const zoom = index % 2 === 0 ? `1.02+0.14*${progress}` : `1.16-0.14*${progress}`;
+      const motion = scene.motion || (scene.kind === 'document' ? 'hold' : index % 2 === 0 ? 'zoom-in' : 'zoom-out');
+      const zoom = motion === 'hold' ? '1' : motion === 'zoom-in' ? `1.02+0.14*${progress}` : `1.16-0.14*${progress}`;
+      const region = scene.highlight;
+      const highlight = region ? `drawbox=x=iw*${region.x / 100}:y=ih*${region.y / 100}:w=iw*${region.width / 100}:h=ih*${region.height / 100}:color=0xefbf75:t=12` :
+        'drawbox=color=0xefbf75:t=10';
+      const detail = scene.focusDetail && region ? [
+        `crop=w=iw*${Math.min(1, Math.max(0.30, region.width / 70))}:h=ih*${Math.min(1, Math.max(0.25, region.height / 65))}:x=iw*${(region.x + region.width / 2) / 100}-ow/2:y=ih*${(region.y + region.height / 2) / 100}-oh/2`,
+        'scale=1800:2450:force_original_aspect_ratio=decrease:force_divisible_by=2',
+      ] : [];
       // A larger working canvas reduces visible stepping when the crop moves by a pixel.
       return [
         `[${index}:v]trim=end_frame=1`,
-        'scale=2160:3840:force_original_aspect_ratio=decrease:force_divisible_by=2',
+        `scale=${scene.kind === 'document' ? '1800:2450' : '2160:3840'}:force_original_aspect_ratio=decrease:force_divisible_by=2`,
+        ...(scene.kind === 'document' ? [highlight, ...detail] : []),
         'pad=2160:3840:(ow-iw)/2:(oh-ih)/2:color=0x151822',
         `zoompan=z='${zoom}':x='(iw-iw/zoom)/2':y='(ih-ih/zoom)/2':d=${slideFrames}:s=1080x1920:fps=30`,
         `setsar=1,format=yuv420p[v${index}]`,
       ].join(',');
     });
-    const slides = images.map((_, index) => `[v${index}]`).join('');
-    videoFilters.push(`${slides}concat=n=${images.length}:v=1:a=0,ass=captions.ass[v]`);
-    const voiceIndex = images.length;
+    const slides = scenes.map((_, index) => `[v${index}]`).join('');
+    videoFilters.push(`${slides}concat=n=${scenes.length}:v=1:a=0,ass=captions.ass[v]`);
+    const voiceIndex = scenes.length;
     const musicIndex = voiceIndex + Number(Boolean(narration));
-    if (narration === 'energetic') inputs.push('-i', 'narration.wav');
+    if (narration === 'kokoro' || (narration === 'energetic' && !uap)) inputs.push('-i', 'narration.wav');
     else if (narration) inputs.push('-f', 'concat', '-safe', '1', '-i', 'voice.txt');
     if (musicId) inputs.push('-protocol_whitelist', 'file', '-format_whitelist', 'mp3,wav,aac,mov,ogg,flac',
       '-stream_loop', '-1', '-i', join(root, `${musicId}.music`));
     const maps = ['-map', '[v]'];
-    if (musicId && narration) {
-      videoFilters.push(`[${musicIndex}:a]volume=0.15[music];[${voiceIndex}:a][music]amix=inputs=2:duration=longest:normalize=0[a]`);
+    const mixes = narration ? [`[${voiceIndex}:a]`] : [];
+    if (musicId) {
+      const volume = narration ? 0.15 : 0.5;
+      const gain = release ? `volume='if(between(t,${setupSeconds},${clipEnd}),0,${volume})':eval=frame` : `volume=${volume}`;
+      videoFilters.push(`[${musicIndex}:a]${gain}[music]`);
+      mixes.push('[music]');
+    }
+    let nextAudioInput = musicIndex + Number(Boolean(musicId));
+    if (hasClosingVoice) {
+      if (narration === 'kokoro') inputs.push('-i', 'closing.wav');
+      else inputs.push('-f', 'concat', '-safe', '1', '-i', 'closing-voice.txt');
+      videoFilters.push(`[${nextAudioInput++}:a]adelay=${Math.round(clipEnd * 1000)}:all=1[closing_voice]`);
+      mixes.push('[closing_voice]');
+    }
+    if (sourceAudio) {
+      inputs.push('-i', 'source-audio.wav');
+      videoFilters.push(`[${nextAudioInput++}:a]adelay=${Math.round(setupSeconds * 1000)}:all=1[source_audio]`);
+      mixes.push('[source_audio]');
+    }
+    const cue = (narration || musicId) && cueAudio(scenes, duration);
+    if (cue) {
+      await writeFile(join(cwd, 'cues.wav'), cue);
+      inputs.push('-i', 'cues.wav');
+      mixes.push(`[${nextAudioInput}:a]`);
+    }
+    if (mixes.length) {
+      videoFilters.push(`${mixes.join('')}amix=inputs=${mixes.length}:duration=longest:normalize=0[a]`);
       maps.push('-map', '[a]');
-    } else if (musicId) {
-      videoFilters.push(`[${musicIndex}:a]volume=0.5[a]`);
-      maps.push('-map', '[a]');
-    } else if (narration) {
-      maps.push('-map', `${voiceIndex}:a`);
     }
 
     try {
@@ -249,7 +422,14 @@ export async function renderShort({ body, root, mediaId, signal, apiKey, request
     }
     signal.throwIfAborted();
     await rename(join(cwd, 'output.mp4'), join(root, `${mediaId}.mp4`));
-    return { mediaId, duration, credits: images.map(({ name, ...credit }) => credit) };
+    const used = new Set(scenes.flatMap(({ image }) => image ? [image.name] : []));
+    const credits = images.filter(({ name }) => used.has(name)).map(({ name, briefUrl, ...credit }) => credit);
+    if (scenes.some((scene) => scene.kind === 'map')) credits.push({
+      title: 'World land outlines', credit: 'Natural Earth', license: 'Public domain',
+      url: 'https://www.naturalearthdata.com/downloads/110m-physical-vectors/110m-land/',
+    });
+    if (release) credits.push({ title: release.title, credit: release.credit, license: release.license, url: release.url });
+    return { mediaId, duration, credits };
   } finally {
     for (const file of await readdir(cwd)) await unlink(join(cwd, file));
     await rmdir(cwd);

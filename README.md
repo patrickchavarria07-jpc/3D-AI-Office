@@ -47,11 +47,19 @@ The research server checks Wikipedia and Crossref for written sources and Wikime
 
 ## Make a video
 
+For a footage-first Short, choose **New task → UFO/UAP Sightings**. A Research bot drafts two briefs from a starter library of official DVIDS releases and checks each release for footage and a public-domain label. Review the narrated setup, clip window, credit, and closing assessment. The render holds the excerpt’s first frame during the setup, plays the clip with its original audio when present, then narrates the closing assessment. The optional energetic voice uses one Gemini request per caption segment on UAP renders. [AARO official UAP imagery](https://www.aaro.mil/UAP-Cases/Official-UAP-Imagery/)
+
 On an approved brief, select **Make video**, choose local English text-to-speech or captions only, and optionally upload a background track up to 24 MB. You can reuse the last uploaded track. An available Design bot renders the selected Commons visuals and timed captions into a 1080 × 1920 MP4, alternating a slow zoom in and out across images. The render task contains a preview, a download link, and the credits for the images used.
 
 Rendering runs on the local Vite server. Keep the office tab open while it works. Videos and uploaded tracks are stored in the project-local `.shorts-media` directory. The server uses `FFMPEG_PATH` when set, then looks for FFmpeg in `.shorts-media`, then on PATH. Use a build that includes libx264, libass, and libflite for narration. For a Windows binary, see the [FFmpeg full builds](https://www.gyan.dev/ffmpeg/builds/).
 
-The **Energetic Shorts narrator** uses your Gemini settings key and sends the approved script to Gemini for speech. Caption timings are estimated from the returned audio duration. The local voice and captions-only modes work without Gemini narration. [Gemini speech generation](https://ai.google.dev/gemini-api/docs/speech-generation)
+New Weekly History Shorts briefs request original narration and a storyboard tied to phrases in the script. The renderer cuts between photos, framed archival documents, and location maps when the brief has a sourced coordinate. It can animate text callouts and mix in up to two short sound cues when audio is enabled. Location maps use public-domain Natural Earth 1:110m land data and show a location pin. Older briefs render with the photo slideshow. [Natural Earth land data](https://www.naturalearthdata.com/downloads/110m-physical-vectors/110m-land/)
+
+History briefs aim for four or five useful visuals with a minimum of two licensed images. Sourced timelines and comparisons can fill gaps. In the review drawer, **Place highlight** lets you frame or zoom into a detail on a document. UAP briefs add a narrated breakdown after the original clip. Use **Edit replay and marker** to choose the source time, place the on-screen marker, and refine the explanation. Starting research, approving briefs, and requesting a render remain manual.
+
+**Kokoro (local)** is the default narrator. It reads each narration section continuously on the CPU and estimates caption changes from the text and audio waveform. Use Node.js 22.12 or later to install its dependencies. On a fresh setup, the first run downloads the model, or you can place the ONNX model and tokenizer in `.shorts-media/kokoro-model` or point `KOKORO_MODEL_DIR` at that folder. Subsequent speech generation uses no API key or Gemini quota. [Kokoro model card](https://huggingface.co/hexgrad/Kokoro-82M)
+
+The optional **Energetic Shorts narrator** sends the approved script to Gemini. The basic local voice and captions-only modes also work without Gemini narration. [Gemini speech generation](https://ai.google.dev/gemini-api/docs/speech-generation)
 
 ## Gemini agent chat
 

@@ -11,22 +11,18 @@
       <div class="brand"><span class="brand-mark" aria-hidden="true">◈</span>AI Studio</div>
       <span class="topbar-divider"></span>
       <span class="topbar-label">Workspace</span>
-      <div class="local-label"><span></span> Local workspace</div>
-    </header>
-    <main>
-      <section class="page-heading">
-        <div>
-          <h1>Office overview</h1>
-          <p>Watch your agents explore the office, chat, and take breaks.</p>
-        </div>
-        <div class="page-actions">
+      <div class="header-actions">
+        <button type="button" class="review-indicator" id="review-indicator" aria-controls="task-queue">0 need review</button>
+        <button type="button" class="secondary workspace-switch" id="workspace-switch" aria-controls="workspace-sidebar" aria-expanded="false">Show tasks</button>
+      </div>
+      <div class="page-actions" aria-label="Office controls">
           <button class="secondary" id="toggle-lighting" type="button" aria-label="Realistic lighting" aria-pressed="false">Lighting: Classic</button>
           <button class="secondary" id="open-build" type="button">Build mode</button>
           <button class="secondary" id="open-gemini" type="button">Gemini settings</button>
           <button class="primary" id="open-add" type="button">+ Add agent</button>
-        </div>
-      </section>
-      <div class="workspace">
+      </div>
+    </header>
+    <main class="workspace" data-mobile-view="office">
         <section class="viewport panel" aria-label="Interactive 3D office">
           <div id="scene"></div>
           <div class="viewport-header">
@@ -52,26 +48,38 @@
             <span class="touch-hint">Drag to orbit <b>·</b> Two fingers to pan or zoom</span>
           </div>
         </section>
-        <aside class="roster panel" aria-labelledby="roster-title">
-          <div class="roster-heading">
-            <div>
-              <h2 id="roster-title">Agents</h2>
-              <p>Select an agent to follow them.</p>
-            </div>
-            <span id="roster-count" class="count-pill"></span>
+        <aside class="sidebar panel" id="workspace-sidebar" aria-label="Workspace sidebar">
+          <div class="sidebar-tabs" role="tablist" aria-label="Workspace panels">
+            <button type="button" id="tasks-tab" role="tab" aria-controls="tasks-panel" aria-selected="true">Tasks <span id="task-count" class="count-pill">0 active</span></button>
+            <button type="button" id="agents-tab" role="tab" aria-controls="agents-panel" aria-selected="false" tabindex="-1">Agents <span id="roster-count" class="count-pill">0</span></button>
           </div>
-          <div class="agent-list" id="agent-list"></div>
-          <div class="roster-footer" id="status-summary" aria-live="polite"></div>
+          <div class="sidebar-panel" id="tasks-panel" role="tabpanel" aria-labelledby="tasks-tab">
+            <div class="sidebar-toolbar">
+              <h2>Task queue</h2>
+              <button type="button" id="open-task" class="primary">+ New task</button>
+            </div>
+            <div id="task-queue" class="task-queue" tabindex="0" aria-label="Task queue"></div>
+          </div>
+          <div class="sidebar-panel" id="agents-panel" role="tabpanel" aria-labelledby="agents-tab" hidden>
+            <div class="agent-list" id="agent-list" tabindex="0" aria-label="Agent roster"></div>
+            <div class="roster-footer" id="status-summary"></div>
+          </div>
         </aside>
-      </div>
-      <section class="tasks-panel panel" aria-labelledby="tasks-title">
-        <div class="roster-heading">
-          <h2 id="tasks-title">Tasks</h2>
-          <button type="button" id="open-task" class="primary">+ New task</button>
+        <div id="review-overlay" class="review-overlay" hidden>
+          <section id="review-drawer" class="review-drawer" role="dialog" aria-labelledby="review-title">
+            <header class="drawer-header">
+              <div>
+                <h2 id="review-title" tabindex="-1"></h2>
+                <p class="task-meta" id="review-meta"></p>
+              </div>
+              <button type="button" id="close-review" class="close-button" aria-label="Close task details">&times;</button>
+            </header>
+            <div id="review-body" class="drawer-body"></div>
+            <footer id="review-actions" class="drawer-actions"></footer>
+          </section>
         </div>
-        <ul id="task-list" class="task-list"></ul>
-      </section>
     </main>
+    <div id="review-toast" class="review-toast" role="status" aria-live="polite"></div>
     <dialog id="task-dialog" aria-labelledby="new-task-title">
       <form id="task-form">
         <h2 id="new-task-title">New task</h2>
@@ -101,6 +109,7 @@
         <input id="video-role" value="Design" readonly />
         <label for="video-voice">Narration</label>
         <select id="video-voice" name="voice">
+          <option value="kokoro">Kokoro (local)</option>
           <option value="energetic">Energetic Shorts narrator (Gemini)</option>
           <option value="local">Local English text-to-speech</option>
           <option value="none">Captions only</option>
