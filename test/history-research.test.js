@@ -21,8 +21,14 @@ function fixture(options = {}) {
       instructions.push(payload.systemInstruction?.parts?.[0]?.text ?? '');
       const input = JSON.parse(payload.contents[0].parts[0].text);
       requests.push(input);
+      if (options.geminiStatus) {
+        return new Response(JSON.stringify({ error: 'mock failure' }), { status: options.geminiStatus });
+      }
       const output = input.sources ? { ...draft, ...options.draft } : ideas;
-      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(output) }] } }] });
+      let text = JSON.stringify(output);
+      if (options.badJson) text = 'this is not valid json';
+      if (options.wrap) text = '```json\n' + text + '\n```';
+      return Response.json({ candidates: [{ content: { parts: [{ text }] } }] });
     }
     assert.equal(init.headers['x-goog-api-key'], undefined);
     if (address.hostname === 'en.wikipedia.org') return Response.json({
@@ -76,6 +82,29 @@ test('idea generation is anchored to the user prompt subject', async () => {
   assert.ok(ideasInstruction.toLowerCase().includes('research direction'));
   assert.ok(ideasInstruction.toLowerCase().includes('stay on the prompt subject'));
   assert.ok(ideasInstruction.toLowerCase().includes('never drift'));
+});
+
+test('research parses Gemini JSON even when the model wraps it in code fences', async () => {
+  const { request } = fixture({ wrap: true });
+  const result = await runHistoryResearch({ body: { prompt: 'History' }, apiKey: 'test-key', endpoint, request });
+  assert.equal(result.status, 200);
+  assert.equal(result.briefs.length, 2);
+});
+
+test('a Gemini error response reports the status instead of a generic message', async () => {
+  const { request } = fixture({ geminiStatus: 400 });
+  const result = await runHistoryResearch({ body: { prompt: 'History' }, apiKey: 'test-key', endpoint, request });
+  assert.equal(result.status, 502);
+  assert.match(result.error, /HTTP 400/);
+  assert.doesNotMatch(result.error, /could not finish\. Check Gemini settings/);
+});
+
+test('a non-JSON Gemini response reports a parse error instead of a generic message', async () => {
+  const { request } = fixture({ badJson: true });
+  const result = await runHistoryResearch({ body: { prompt: 'History' }, apiKey: 'test-key', endpoint, request });
+  assert.equal(result.status, 502);
+  assert.match(result.error, /could not be read as JSON/);
+  assert.doesNotMatch(result.error, /could not finish\. Check Gemini settings/);
 });
 
 test('a revision returns one brief and sends the original brief and editorial feedback to Gemini', async () => {

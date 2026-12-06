@@ -50,6 +50,20 @@ function readBrief(value, minimumImages = minimumShortsImages) {
   return storyboard.length ? { ...brief, storyboard } : brief;
 }
 
+// Gemini is asked for JSON, but the model sometimes wraps it in Markdown code
+// fences or adds surrounding prose. Parse defensively so a well-formed answer
+// wrapped in ```json is not rejected as a fatal error.
+function parseJson(text) {
+  let value = text.trim();
+  const fence = /```(?:json)?\s*([\s\S]*?)```/i.exec(value);
+  if (fence?.[1]) value = fence[1].trim();
+  if (!value.startsWith('{') && !value.startsWith('[')) {
+    const starts = [value.indexOf('{'), value.indexOf('[')].filter((index) => index >= 0);
+    if (starts.length) value = value.slice(Math.min(...starts));
+  }
+  return JSON.parse(value);
+}
+
 async function draftJSON(request, endpoint, apiKey, instruction, input) {
   const response = await request(endpoint, {
     method: 'POST',
@@ -65,7 +79,7 @@ async function draftJSON(request, endpoint, apiKey, instruction, input) {
   const result = await response.json();
   const text = result.candidates?.[0]?.content?.parts?.filter((part) => !part.thought)
     .map((part) => part.text ?? '').join('') ?? '';
-  return JSON.parse(text);
+  return parseJson(text);
 }
 
 async function lookup(request, endpoint, params) {
@@ -237,7 +251,13 @@ export async function runHistoryResearch({ body, apiKey, endpoint, request }) {
     }
   } catch (error) {
     if (error.cause === 429) return { status: 429, error: 'Gemini is rate limited or out of quota. Check your usage and retry.' };
-    return { status: 502, error: 'Research could not finish. Check Gemini settings and your internet connection, then retry.' };
+    if (error instanceof SyntaxError) {
+      return { status: 502, error: 'Gemini returned a response that could not be read as JSON. Retry the research task.' };
+    }
+    if (Number.isInteger(error.cause)) {
+      return { status: 502, error: `Gemini rejected the research request (HTTP ${error.cause}). Check your model access and quota, then retry.` };
+    }
+    return { status: 502, error: `Research could not finish: ${error?.message || 'an unexpected error'}. Check your connection and retry.` };
   }
   return {
     status: 502,

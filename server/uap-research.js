@@ -17,6 +17,18 @@ const headers = { 'User-Agent': 'AIStudioShorts/1.0 (official footage research)'
 const unescape = (value) => value.replace(/&(?:amp|quot|apos|lt|gt|#39|#x27);/gi, (entity) =>
   ({ '&amp;': '&', '&quot;': '"', '&apos;': "'", '&#39;': "'", '&#x27;': "'", '&lt;': '<', '&gt;': '>' })[entity.toLowerCase()]);
 
+// The model may wrap its JSON in Markdown code fences; parse defensively.
+function parseJson(text) {
+  let value = text.trim();
+  const fence = /```(?:json)?\s*([\s\S]*?)```/i.exec(value);
+  if (fence?.[1]) value = fence[1].trim();
+  if (!value.startsWith('[') && !value.startsWith('{')) {
+    const starts = [value.indexOf('['), value.indexOf('{')].filter((index) => index >= 0);
+    if (starts.length) value = value.slice(Math.min(...starts));
+  }
+  return JSON.parse(value);
+}
+
 function officialMedia(value) {
   try {
     const url = new URL(value);
@@ -82,7 +94,7 @@ export async function runUapResearch({ body, apiKey, endpoint, request }) {
   if (!response.ok) return { status: response.status === 429 ? 429 : 502, error: 'Gemini could not draft the UAP briefs. Check model access or quota and retry.' };
   const result = await response.json();
   const raw = result.candidates?.[0]?.content?.parts?.filter((part) => !part.thought).map((part) => part.text).join('') ?? '';
-  const drafts = JSON.parse(raw);
+  const drafts = parseJson(raw);
   const unique = new Set();
   const briefs = (Array.isArray(drafts) ? drafts : []).slice(0, count).flatMap((draft) => {
     const release = releases.find(({ id }) => id === String(draft?.id));
