@@ -77,9 +77,22 @@ and any attached files and proposes a task template — which backend should run
 it, the bot role, a title, a refined prompt, and backend-specific fields. The
 proposal is validated against a shared schema and shown in the dialog for
 confirmation before it is saved as a reusable preset. For example, "review what
-is wrong with my code" plans a **Coding** task, and "find ghost sightings with
-video for a Short" plans a **Research** task. If the planner is unsure, it
-still proposes the closest backend; you confirm before anything is created.
+is wrong with my code" plans a **Coding** task.
+
+The planner follows a **pipeline rule**: rendering depends on a researched
+brief. A prompt that asks to *find/source* content and *then* render — like
+"look for ghost sightings videos for a Short and render the final MP4" — plans a
+**Research** task. The render stage runs only after the brief is approved (via
+the **Make video** button), never as a standalone first step. If the planner is
+unsure, it still proposes the closest backend; you confirm before anything is
+created.
+
+**Cancel tasks.** A **Cancel** button appears on queued and in-progress tasks,
+both on the task card and in the review drawer. Cancelling aborts any running
+server work, releases the bot back to Idle, and marks the task **Cancelled** so
+it can be removed. This un-sticks a bot that was assigned to a task with nothing
+to do — a render task with no approved brief now fails fast with a clear message
+instead of leaving a bot idle on a stalled task.
 
 **Attach files.** The New task dialog accepts attachments (up to 16 MB each),
 stored locally under `.office-media`. Attached files appear in the task's

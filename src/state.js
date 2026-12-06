@@ -107,7 +107,7 @@ export function deleteTask(tasks, agents, id) {
 }
 
 export function canRemoveTask(task, tasks) {
-  return (task.type === 'custom' || ['done', 'failed'].includes(task.status)) &&
+  return (task.type === 'custom' || ['done', 'failed', 'cancelled'].includes(task.status)) &&
     !tasks.some((child) => child.parentId === task.id && child.artifacts.kind === 'shorts-video' &&
       ['queued', 'in_progress', 'failed'].includes(child.status));
 }

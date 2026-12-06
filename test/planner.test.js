@@ -89,3 +89,35 @@ test('attachments are summarized for the planner', async () => {
   assert.equal(result.status, 200);
   assert.ok(captured.includes('diff.txt'));
 });
+
+test('the instruction tells the planner render depends on a researched brief', async () => {
+  let instruction = '';
+  const request = async (url, options) => {
+    const payload = JSON.parse(options.body);
+    instruction = payload.systemInstruction.parts[0].text;
+    return fakeResponse({ candidates: [{ content: { parts: [{ text: JSON.stringify({
+      title: 'T', description: 'D', backend: 'research', role: 'Research', fields: {},
+    }) }] } }] });
+  };
+  const result = await runPlanner({ ...base, body: { prompt: 'find ghost videos and render them' }, request });
+  assert.equal(result.status, 200);
+  // The pipeline rule must steer find+render prompts toward research, not render.
+  assert.ok(instruction.includes('Pipeline rule'));
+  assert.ok(instruction.includes('choose research'));
+  assert.ok(instruction.includes('render only when'));
+});
+
+test('a find-and-render prompt is accepted as a research template', async () => {
+  const request = mockRequest({
+    title: 'Ghost sightings short',
+    description: 'Find ghost sighting footage and produce a YouTube Short.',
+    backend: 'research',
+    role: 'Research',
+    fields: { workflow: 'history' },
+    confidence: 'high',
+  });
+  const result = await runPlanner({ ...base, body: { prompt: 'look for ghost sightings videos for a youtube short and render the final mp4' }, request });
+  assert.equal(result.status, 200);
+  assert.equal(result.template.backend, 'research');
+  assert.equal(result.template.fields.workflow, 'history');
+});

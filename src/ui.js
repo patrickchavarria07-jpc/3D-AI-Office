@@ -20,7 +20,7 @@ function option(value) {
   return element;
 }
 
-export function createUI({ tasks, selectAgent, setStatus, addAgent, editAgent, removeAgent, setPreset, openChat, addTask, startTask, reviewTask, makeVideo, findMoreImages, removeTask, editBrief, planTask, uploadAttachment }) {
+export function createUI({ tasks, selectAgent, setStatus, addAgent, editAgent, removeAgent, setPreset, openChat, addTask, startTask, reviewTask, makeVideo, findMoreImages, removeTask, editBrief, planTask, uploadAttachment, cancelTask }) {
   let editingId;
   const formTitle = dialog.querySelector('h2');
   const addTitle = formTitle.textContent;
@@ -37,7 +37,7 @@ export function createUI({ tasks, selectAgent, setStatus, addAgent, editAgent, r
   const attachmentList = document.querySelector('#task-attachment-list');
   const planStatus = document.querySelector('#task-plan-status');
   const savedPresets = loadTaskPresets(tasks);
-  const taskWorkspace = createTaskWorkspace({ startTask, reviewTask, openVideo: createVideoDialog(makeVideo), findMoreImages, removeTask, editBrief });
+  const taskWorkspace = createTaskWorkspace({ startTask, reviewTask, openVideo: createVideoDialog(makeVideo), findMoreImages, removeTask, editBrief, cancelTask });
   const pendingAttachments = [];
   let planning = false;
   let plannedFields = {};
