@@ -98,3 +98,20 @@ test('startSync returns false when no agents are idle', () => {
   routine.setStatus('iris', 'Working');
   assert.equal(routine.startSync(0), false);
 });
+
+test('startSync with a full office invites only as many agents as there are seats', () => {
+  const routine = createRoutine(() => 0.5, {});
+  const roles = ['Coding', 'Research', 'Testing', 'Design'];
+  for (let index = 0; index < 8; index++) addAgent(routine, `agent-${index}`, roles[index % 4], index);
+  assert.equal(routine.startSync(0), true);
+  const seated = new Set();
+  const wandering = new Set();
+  for (let frame = 0; frame < 30 * 120; frame++) {
+    routine.update(frame * step, step, (agent, activity) => {
+      if (/sync/i.test(activity.label)) seated.add(agent.id);
+      else if (agent.phase !== 'desk') wandering.add(agent.id);
+    });
+  }
+  assert.equal(seated.size, 4, 'four agents fill the four meeting chairs');
+  assert.ok([...wandering].some((id) => !seated.has(id)), 'uninvited agents keep their routine');
+});

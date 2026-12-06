@@ -190,6 +190,17 @@ export function createOffice(container, { onPick, onNavigate, onActivity, onCloc
   }
   resize();
   new ResizeObserver(resize).observe(container);
+  const reportedErrors = new Set();
+  function guard(label, run) {
+    try {
+      run();
+    } catch (error) {
+      const key = `${label}: ${error?.message}`;
+      if (reportedErrors.has(key)) return;
+      reportedErrors.add(key);
+      console.error(`Office ${label} update failed`, error);
+    }
+  }
   renderer.setAnimationLoop((time) => {
     const elapsed = time / 1000;
     const step = previousTime === undefined ? 0 : Math.min((time - previousTime) / 1000, 0.1);
@@ -197,19 +208,24 @@ export function createOffice(container, { onPick, onNavigate, onActivity, onCloc
     const following = activeView.type === 'agent';
     const targetBefore = following ? followTarget(activeView.id) : null;
     simulationTime += step;
-    const clock = officeClock(simulationTime);
-    if (clock.minuteOfDay !== displayedMinute) {
-      displayedMinute = clock.minuteOfDay;
-      environment.setLightingTime(clock.minuteOfDay);
-      onClock(clock);
-    }
-    routine.update(simulationTime, step, (agent, activity) => {
-      workstations.get(agent.id).animate(elapsed, agent, activity, reducedMotion.matches);
+    // three.js only schedules the next frame after this callback returns, so
+    // an uncaught error here would freeze the clock and blank the canvas for
+    // good. Contain simulation errors and keep rendering.
+    guard('clock', () => {
+      const clock = officeClock(simulationTime);
+      if (clock.minuteOfDay !== displayedMinute) {
+        displayedMinute = clock.minuteOfDay;
+        environment.setLightingTime(clock.minuteOfDay);
+        onClock(clock);
+      }
+    });
+    guard('routine', () => routine.update(simulationTime, step, (agent, activity) => {
+      workstations.get(agent.id)?.animate(elapsed, agent, activity, reducedMotion.matches);
       if (activities.get(agent.id) !== activity.label) {
         activities.set(agent.id, activity.label);
         onActivity(agent.id, activity.label);
       }
-    });
+    }));
     if (following) {
       const shift = followTarget(activeView.id).sub(targetBefore);
       if (transition) {
