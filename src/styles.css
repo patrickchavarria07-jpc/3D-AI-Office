@@ -336,6 +336,10 @@ dialog textarea:focus-visible { outline: 2px solid var(--accent); outline-offset
 button:disabled { opacity: 0.65; cursor: default; }
 .dialog-note { color: #bac3d0; font-size: 0.875rem; line-height: 1.45; }
 .dialog-note:empty { display: none; }
+.attachment-list { display: grid; gap: 6px; margin-bottom: 6px; }
+.attachment-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 9px; border: 1px solid #3d4654; border-radius: 6px; background: #13171e; font-size: 0.85rem; }
+.attachment-item .attachment-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attachment-item .attachment-remove { flex: none; }
 #chat-dialog { width: min(520px, calc(100% - 32px)); }
 #build-dialog { width: min(790px, calc(100% - 24px)); }
 .build-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-bottom: 10px; }

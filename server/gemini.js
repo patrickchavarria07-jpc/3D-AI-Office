@@ -2,6 +2,7 @@ import { backgroundFor, personalityFor, studioLore } from '../src/personalities.
 import { roles } from '../src/state.js';
 import { runHistoryResearch } from './history-research.js';
 import { runUapResearch } from './uap-research.js';
+import { runPlanner } from './planner.js';
 
 const model = 'gemini-3.5-flash-lite';
 const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
@@ -11,6 +12,7 @@ const settingsPath = '/api/gemini/settings';
 const chatPath = '/api/gemini/chat';
 const researchPath = '/api/gemini/history-research';
 const uapPath = '/api/gemini/uap-research';
+const planPath = '/api/gemini/plan';
 // Allow one new message and eight history turns even with JSON-escaped text.
 const maxBodyBytes = 128 * 1024;
 
@@ -43,7 +45,7 @@ export function createGeminiMiddleware(initialKey = '', request = fetch) {
 
   const middleware = async (req, res, next) => {
     const path = req.url?.split('?')[0];
-    if (![settingsPath, chatPath, researchPath, uapPath].includes(path)) return next();
+    if (![settingsPath, chatPath, researchPath, uapPath, planPath].includes(path)) return next();
     const { host, origin } = req.headers;
     if (!localHost.test(host ?? '') || !localAddress.has(req.socket.remoteAddress) ||
       (req.method !== 'GET' && origin !== `http${req.socket.encrypted ? 's' : ''}://${host}`)) {
@@ -94,6 +96,20 @@ export function createGeminiMiddleware(initialKey = '', request = fetch) {
         if (!controller.signal.aborted) return send(res, status, result);
       } catch {
         if (!controller.signal.aborted) return send(res, 502, { error: 'Research could not finish. Check your connection and retry.' });
+      }
+      return;
+    }
+    if (path === planPath) {
+      const controller = new AbortController();
+      res.once('close', () => controller.abort());
+      try {
+        const planRequest = (url, options) => request(url, {
+          ...options, signal: AbortSignal.any([controller.signal, options.signal]),
+        });
+        const { status, ...result } = await runPlanner({ body, apiKey, endpoint, request: planRequest });
+        if (!controller.signal.aborted) return send(res, status, result);
+      } catch {
+        if (!controller.signal.aborted) return send(res, 502, { error: 'The planner could not finish. Check your connection and retry.' });
       }
       return;
     }

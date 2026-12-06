@@ -7,7 +7,7 @@ import { documentEditor, replayEditor } from './brief-editor.js';
 
 const taskTypes = {
   research: 'Research', script: 'Script', render: 'Video render',
-  qa: 'QA', upload: 'Upload', custom: 'Custom',
+  qa: 'QA', upload: 'Upload', coding: 'Coding', testing: 'Testing', custom: 'Custom',
 };
 
 function taskMetadata(task, agents) {
@@ -92,6 +92,24 @@ function briefContent(brief, save) {
     node('h3', '', 'Historical sources'), sourceLinks(brief.sources),
     node('h3', '', 'Visuals and credits'), sourceLinks(brief.visuals));
   if (brief.uncertainty) content.append(node('h3', '', 'Historical uncertainty'), node('p', '', brief.uncertainty));
+  return content;
+}
+
+function attachmentContent(attachments) {
+  const content = node('div', 'history-brief');
+  content.append(node('h3', '', 'Attached files'));
+  const list = node('ul', 'brief-links');
+  for (const item of attachments) {
+    const link = node('a', '', item.name);
+    link.href = `/api/attachments/${encodeURIComponent(item.ref)}`;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    const entry = node('li', '');
+    entry.append(link);
+    if (item.size) entry.append(` · ${Math.round(item.size / 1024)} KB`);
+    list.append(entry);
+  }
+  content.append(list);
   return content;
 }
 
@@ -350,6 +368,7 @@ export function createTaskWorkspace({ startTask, reviewTask, openVideo, findMore
         prompt.append(node('summary', '', 'Task prompt'), node('p', 'task-description', task.description));
         content.push(prompt);
       }
+      if (task.attachments?.length) content.push(attachmentContent(task.attachments));
       if (!content.length) content.push(node('p', 'task-meta', 'No task details or media yet.'));
       drawerBody.replaceChildren(...content);
     }

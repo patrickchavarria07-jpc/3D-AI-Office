@@ -91,10 +91,15 @@
         <input id="task-title" name="title" maxlength="80" required />
         <label for="task-description">Prompt</label>
         <textarea id="task-description" name="description" maxlength="2000" required></textarea>
+        <label for="task-attachments">Attach files <span class="optional">(optional)</span></label>
+        <input id="task-attachments" type="file" multiple />
+        <div id="task-attachment-list" class="attachment-list" hidden></div>
         <label for="task-focus" id="task-focus-label" hidden>Weekly focus (optional)</label>
         <input id="task-focus" name="focus" maxlength="160" placeholder="e.g. Ancient inventions" hidden />
-        <p id="custom-task-note" class="dialog-note">Custom tasks save your prompt and simulate work in the office.</p>
+        <p id="task-plan-status" class="dialog-note" role="status"></p>
+        <p id="custom-task-note" class="dialog-note">Custom tasks save your prompt and simulate work in the office. Use Plan with AI to let the planner pick a backend and role from your prompt.</p>
         <div class="dialog-actions">
+          <button type="button" id="plan-task" class="secondary">Plan with AI</button>
           <button type="button" id="remove-task-preset" class="secondary" hidden>Remove preset</button>
           <button type="button" id="cancel-task" class="secondary">Cancel</button>
           <button type="submit" class="primary">Create task</button>

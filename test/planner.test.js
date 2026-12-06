@@ -1,0 +1,91 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { runPlanner } from '../server/planner.js';
+
+function fakeResponse(payload, { ok = true, status = 200 } = {}) {
+  return { ok, status, json: async () => payload };
+}
+
+// Build a mock `request` that returns a canned Gemini JSON payload.
+function mockRequest(draft) {
+  return async () => fakeResponse({
+    candidates: [{ content: { parts: [{ text: JSON.stringify(draft) }] } }],
+  });
+}
+
+const base = { apiKey: 'test-key', endpoint: 'https://example.test/model', request: mockRequest({}) };
+
+test('a valid planner draft returns a normalized template', async () => {
+  const request = mockRequest({
+    title: 'Review the parser',
+    description: 'Review what is wrong with the parser.',
+    backend: 'coding',
+    role: 'Coding',
+    fields: {},
+    confidence: 'high',
+    note: 'Clear code task.',
+  });
+  const result = await runPlanner({ ...base, body: { prompt: 'review my parser code' }, request });
+  assert.equal(result.status, 200);
+  assert.equal(result.template.backend, 'coding');
+  assert.equal(result.template.role, 'Coding');
+  assert.equal(result.template.title, 'Review the parser');
+});
+
+test('an invalid draft returns 422 with errors and the normalized draft', async () => {
+  const request = mockRequest({
+    title: '', description: '', backend: 'ghost', role: 'Nope', fields: {},
+  });
+  const result = await runPlanner({ ...base, body: { prompt: 'do something' }, request });
+  assert.equal(result.status, 422);
+  assert.ok(Array.isArray(result.errors) && result.errors.length > 0);
+  assert.equal(result.template.backend, 'ghost');
+});
+
+test('a role that does not serve the backend is rejected', async () => {
+  const request = mockRequest({
+    title: 'T', description: 'D', backend: 'research', role: 'Coding', fields: {},
+  });
+  const result = await runPlanner({ ...base, body: { prompt: 'x' }, request });
+  assert.equal(result.status, 422);
+  assert.ok(result.errors.some((message) => message.includes('Role')));
+});
+
+test('a rate-limited response returns 429', async () => {
+  const request = async () => fakeResponse({ error: 'rate limited' }, { ok: false, status: 429 });
+  const result = await runPlanner({ ...base, body: { prompt: 'x' }, request });
+  assert.equal(result.status, 429);
+  assert.ok(result.error.includes('rate limited'));
+});
+
+test('a network failure returns 502', async () => {
+  const request = async () => { throw new Error('down'); };
+  const result = await runPlanner({ ...base, body: { prompt: 'x' }, request });
+  assert.equal(result.status, 502);
+  assert.ok(result.error);
+});
+
+test('a missing prompt returns 400 without calling Gemini', async () => {
+  let called = false;
+  const request = async () => { called = true; return fakeResponse({}); };
+  const result = await runPlanner({ ...base, body: { prompt: '   ' }, request });
+  assert.equal(result.status, 400);
+  assert.equal(called, false);
+});
+
+test('attachments are summarized for the planner', async () => {
+  let captured;
+  const request = async (url, options) => {
+    captured = JSON.parse(options.body).contents[0].parts[0].text;
+    return fakeResponse({ candidates: [{ content: { parts: [{ text: JSON.stringify({
+      title: 'T', description: 'D', backend: 'qa', role: 'Testing', fields: {},
+    }) }] } }] });
+  };
+  const result = await runPlanner({
+    ...base,
+    body: { prompt: 'review the change', attachments: [{ name: 'diff.txt', type: 'text/plain' }] },
+    request,
+  });
+  assert.equal(result.status, 200);
+  assert.ok(captured.includes('diff.txt'));
+});

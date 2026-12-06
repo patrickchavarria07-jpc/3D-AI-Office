@@ -1,5 +1,6 @@
 import { agentHasActiveTask, getTask, roles, statuses } from './state.js';
-import { loadTaskPresets, saveTaskPresets } from './tasks.js';
+import { loadTaskPresets, saveTaskPresets, taskTypes } from './tasks.js';
+import { backendChoices } from './backends.js';
 import { personalities, personalityFor } from './personalities.js';
 import { deskCapacity } from './layout.js';
 import { historyPrompt, uapPrompt } from './history-shorts.js';
@@ -19,7 +20,7 @@ function option(value) {
   return element;
 }
 
-export function createUI({ tasks, selectAgent, setStatus, addAgent, editAgent, removeAgent, setPreset, openChat, addTask, startTask, reviewTask, makeVideo, findMoreImages, removeTask, editBrief }) {
+export function createUI({ tasks, selectAgent, setStatus, addAgent, editAgent, removeAgent, setPreset, openChat, addTask, startTask, reviewTask, makeVideo, findMoreImages, removeTask, editBrief, planTask, uploadAttachment }) {
   let editingId;
   const formTitle = dialog.querySelector('h2');
   const addTitle = formTitle.textContent;
@@ -31,8 +32,79 @@ export function createUI({ tasks, selectAgent, setStatus, addAgent, editAgent, r
   const focusLabel = document.querySelector('#task-focus-label');
   const customTaskNote = document.querySelector('#custom-task-note');
   const removePresetButton = document.querySelector('#remove-task-preset');
+  const planButton = document.querySelector('#plan-task');
+  const attachmentsInput = document.querySelector('#task-attachments');
+  const attachmentList = document.querySelector('#task-attachment-list');
+  const planStatus = document.querySelector('#task-plan-status');
   const savedPresets = loadTaskPresets(tasks);
   const taskWorkspace = createTaskWorkspace({ startTask, reviewTask, openVideo: createVideoDialog(makeVideo), findMoreImages, removeTask, editBrief });
+  const pendingAttachments = [];
+  let planning = false;
+  let plannedFields = {};
+
+  function renderAttachments() {
+    attachmentList.hidden = pendingAttachments.length === 0;
+    attachmentList.replaceChildren(...pendingAttachments.map((item, index) => {
+      const entry = node('div', 'attachment-item');
+      entry.append(node('span', 'attachment-name', `${item.name}${item.size ? ` · ${Math.round(item.size / 1024)} KB` : ''}`));
+      entry.append(taskButton('Remove', () => {
+        pendingAttachments.splice(index, 1);
+        renderAttachments();
+      }, 'quiet-button attachment-remove'));
+      return entry;
+    }));
+  }
+
+  function setPlanStatus(text, isError = false) {
+    planStatus.textContent = text;
+    planStatus.classList.toggle('task-error', isError);
+  }
+
+  function applyTemplate(template) {
+    taskForm.elements.type.value = template.backend;
+    taskForm.elements.role.value = template.role;
+    taskForm.elements.title.value = template.title;
+    taskForm.elements.description.value = template.description;
+    plannedFields = template.fields ?? {};
+    updateTaskForm();
+  }
+
+  async function handlePlan() {
+    if (planning) return;
+    const prompt = taskForm.elements.description.value.trim();
+    if (!prompt) {
+      setPlanStatus('Enter a prompt first, then plan.', true);
+      return;
+    }
+    planning = true;
+    planButton.disabled = true;
+    setPlanStatus('Planning…');
+    try {
+      const template = await planTask(prompt, pendingAttachments);
+      applyTemplate(template);
+      setPlanStatus(`Planned for ${template.backend}${template.confidence ? ` (${template.confidence} confidence)` : ''}. Review before creating.`);
+    } catch (error) {
+      setPlanStatus(error.message, true);
+    } finally {
+      planning = false;
+      planButton.disabled = false;
+    }
+  }
+
+  async function handleAttachments(event) {
+    const files = [...(event.target.files ?? [])];
+    event.target.value = '';
+    for (const file of files) {
+      try {
+        const attachment = await uploadAttachment(file);
+        pendingAttachments.push(attachment);
+      } catch (error) {
+        setPlanStatus(error.message, true);
+      }
+    }
+    renderAttachments();
+  }
+
   const custom = option('custom');
   custom.textContent = 'Custom';
   const historyPreset = option('history');
@@ -40,12 +112,17 @@ export function createUI({ tasks, selectAgent, setStatus, addAgent, editAgent, r
   const uapPreset = option('uap');
   uapPreset.textContent = 'UFO/UAP Sightings';
   function renderTaskTypes() {
+    const backendOptions = backendChoices().map((backend) => {
+      const entry = option(backend.id);
+      entry.textContent = backend.label;
+      return entry;
+    });
     const saved = savedPresets.map((preset) => {
       const entry = option(`saved-${preset.id}`);
       entry.textContent = preset.title;
       return entry;
     });
-    taskForm.elements.type.replaceChildren(custom, historyPreset, uapPreset, ...saved);
+    taskForm.elements.type.replaceChildren(custom, historyPreset, uapPreset, ...backendOptions, ...saved);
   }
   renderTaskTypes();
   taskForm.elements.role.append(...Object.keys(roles).map(option));
@@ -53,8 +130,9 @@ export function createUI({ tasks, selectAgent, setStatus, addAgent, editAgent, r
     return savedPresets.find(({ id }) => taskForm.elements.type.value === `saved-${id}`);
   }
   function updateTaskForm() {
-    const history = ['history', 'uap'].includes(taskForm.elements.type.value);
-    const uap = taskForm.elements.type.value === 'uap';
+    const value = taskForm.elements.type.value;
+    const history = ['history', 'uap'].includes(value);
+    const uap = value === 'uap';
     taskForm.elements.focus.hidden = focusLabel.hidden = !history;
     focusLabel.textContent = uap ? 'Case focus (optional)' : 'Weekly focus (optional)';
     taskForm.elements.focus.placeholder = uap ? 'e.g. Navy footage' : 'e.g. Ancient inventions';
@@ -62,6 +140,7 @@ export function createUI({ tasks, selectAgent, setStatus, addAgent, editAgent, r
     removePresetButton.hidden = !selectedTaskPreset();
     taskForm.elements.role.disabled = history;
     if (history) taskForm.elements.role.value = 'Research';
+    else if (Object.hasOwn(taskTypes, value) && taskTypes[value].role) taskForm.elements.role.value = taskTypes[value].role;
   }
   taskForm.elements.type.addEventListener('change', () => {
     const builtIn = taskForm.elements.type.value;
@@ -69,9 +148,15 @@ export function createUI({ tasks, selectAgent, setStatus, addAgent, editAgent, r
     const preset = selectedTaskPreset();
     taskForm.elements.title.setCustomValidity('');
     taskForm.elements.description.setCustomValidity('');
-    taskForm.elements.title.value = history ? (builtIn === 'uap' ? uapPreset.textContent : historyPreset.textContent) : preset?.title ?? '';
-    taskForm.elements.description.value = history ? (builtIn === 'uap' ? uapPrompt : historyPrompt) : preset?.description ?? '';
-    if (preset) taskForm.elements.role.value = preset.role;
+    if (history) {
+      taskForm.elements.title.value = builtIn === 'uap' ? uapPreset.textContent : historyPreset.textContent;
+      taskForm.elements.description.value = builtIn === 'uap' ? uapPrompt : historyPrompt;
+    } else if (preset) {
+      taskForm.elements.title.value = preset.title;
+      taskForm.elements.description.value = preset.description;
+      taskForm.elements.role.value = preset.role;
+    }
+    plannedFields = {};
     updateTaskForm();
   });
   removePresetButton.addEventListener('click', () => {
@@ -85,12 +170,18 @@ export function createUI({ tasks, selectAgent, setStatus, addAgent, editAgent, r
     taskForm.elements.type.focus();
   });
   document.querySelector('#open-task').addEventListener('click', () => {
+    pendingAttachments.length = 0;
+    plannedFields = {};
+    setPlanStatus('');
+    renderAttachments();
     updateTaskForm();
     taskDialog.showModal();
   });
   document.querySelector('#cancel-task').addEventListener('click', () => taskDialog.close());
   taskForm.elements.title.addEventListener('input', () => taskForm.elements.title.setCustomValidity(''));
   taskForm.elements.description.addEventListener('input', () => taskForm.elements.description.setCustomValidity(''));
+  planButton.addEventListener('click', () => void handlePlan());
+  attachmentsInput.addEventListener('change', (event) => void handleAttachments(event));
   taskForm.addEventListener('submit', (event) => {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(taskForm));
@@ -107,16 +198,30 @@ export function createUI({ tasks, selectAgent, setStatus, addAgent, editAgent, r
     if (['history', 'uap'].includes(values.type)) {
       if (values.focus.trim()) values.description = `${values.description.trim().slice(0, 1810)}\n\nFocus: ${values.focus.trim()}`;
     }
-    const savePreset = values.type === 'custom';
-    if (selectedTaskPreset()) values.type = 'custom';
+    const preset = selectedTaskPreset();
+    if (preset) {
+      values.type = Object.hasOwn(taskTypes, preset.backend) ? preset.backend : 'custom';
+      values.role = preset.role;
+      values.backend = preset.backend ?? '';
+      values.fields = preset.fields ?? {};
+    } else if (Object.hasOwn(taskTypes, values.type) && values.type !== 'custom') {
+      values.backend = values.type;
+      values.fields = plannedFields;
+    }
+    values.attachments = pendingAttachments;
+    const savePreset = !['history', 'uap'].includes(values.type);
     const task = addTask(values);
     if (task && savePreset && !savedPresets.some((preset) =>
       preset.title === task.title && preset.description === task.description && preset.role === task.role)) {
-      const { id, title, description, role } = task;
-      savedPresets.push({ id, title, description, role });
+      const { id, title, description, role, backend, fields } = task;
+      savedPresets.push({ id, title, description, role, ...(backend ? { backend, fields } : {}) });
       saveTaskPresets(savedPresets);
       renderTaskTypes();
     }
+    pendingAttachments.length = 0;
+    plannedFields = {};
+    setPlanStatus('');
+    renderAttachments();
     taskForm.reset();
     taskDialog.close();
   });

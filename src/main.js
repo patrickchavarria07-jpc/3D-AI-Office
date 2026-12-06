@@ -5,6 +5,7 @@ import {
   loadAgents, reviewTask, roles, saveAgents, statuses, updateTask,
 } from './state.js';
 import { loadTasks, saveTasks, taskRole, taskTypes } from './tasks.js';
+import { backendRunsOnServer, resolveBackend } from './backends.js';
 import { countShortsImages, isHistoryTask, isVideoTask, targetShortsImages } from './history-shorts.js';
 import { highlightRegion, replayPlan } from './shorts-edits.js';
 import { createUI } from './ui.js';
@@ -19,7 +20,10 @@ const chat = createChatUI();
 let agents = loadAgents();
 const tasks = loadTasks();
 const taskRuns = new Map();
-const runsOnServer = (task) => isHistoryTask(task) || isVideoTask(task);
+// A task runs on the local server when its backend is a server-backed system
+// (research, render). Coding, testing, and QA run as the in-office simulation
+// until their backends are built.
+const runsOnServer = (task) => backendRunsOnServer(task);
 let previousMinute;
 let selectedId = null;
 let view = 'overview';
@@ -77,8 +81,9 @@ function startTask(task) {
   if (!agent || !assignTask(task.id, agent.id, tasks, agents)) return;
   if (runsOnServer(task)) {
     delete task.artifacts.error;
-    if (isVideoTask(task)) void runVideo(task);
-    else void runResearch(task);
+    const backend = resolveBackend(task);
+    if (backend?.id === 'research') void runResearch(task);
+    else if (backend?.id === 'render' && task.parentId) void runVideo(task);
   }
 }
 
@@ -132,13 +137,23 @@ const ui = createUI({
   },
   addTask(values) {
     const history = ['history', 'uap'].includes(values.type);
-    if (!history && (values.type !== 'custom' || !Object.hasOwn(roles, values.role))) return;
-    const task = addTask(tasks, { ...values, type: history ? 'research' : 'custom' });
+    const typeOk = Object.hasOwn(taskTypes, values.type);
+    const customOk = values.type === 'custom' && Object.hasOwn(roles, values.role);
+    if (!history && !typeOk && !customOk) return;
+    const plannedResearch = values.backend === 'research' && values.fields?.workflow;
+    const task = addTask(tasks, {
+      ...values,
+      type: history ? 'research' : values.type,
+      backend: history ? 'research' : values.backend,
+    });
     if (history) task.artifacts = { kind: 'history-batch', workflow: values.type };
+    else if (plannedResearch) task.artifacts = { kind: 'history-batch', workflow: values.fields.workflow };
     startTask(task);
     saveTaskChanges();
     return task;
   },
+  planTask,
+  uploadAttachment,
   makeVideo(id, settings) {
     const brief = getTask(tasks, id);
     if (brief?.artifacts.kind !== 'history-brief' || brief.status !== 'done') return;
@@ -302,6 +317,30 @@ function saveTaskChanges() {
   saveAgents(agents);
   render();
   ui.renderTasks(tasks, agents);
+}
+
+// Ask the planner to turn a free-form prompt into a validated task template.
+async function planTask(prompt, attachments) {
+  const response = await fetch('/api/gemini/plan', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt, attachments }),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || 'The planner could not finish.');
+  return result.template;
+}
+
+// Upload one attachment to the local server and return its stored record.
+async function uploadAttachment(file) {
+  const response = await fetch('/api/attachments', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': file.name },
+    body: file,
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || 'The attachment could not be uploaded.');
+  return result;
 }
 
 function releaseAssignment(task, agent) {
