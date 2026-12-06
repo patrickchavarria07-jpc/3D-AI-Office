@@ -1,4 +1,4 @@
-import { makeIdleExchange, personalityFor, syncLineFor, workLineFor } from '../personalities.js';
+import { buildSyncScript, makeIdleExchange, personalityFor, workLineFor } from '../personalities.js';
 import { breakRoom, hallway, hasClearSight, meetingRoom, roomJunction, showRoom, workroom } from '../layout.js';
 import { officeClock, officeWeekday } from './office-clock.js';
 import { breakBounds, breakDoorLanes, movePoint, pieces, recreation } from '../furniture.js';
@@ -306,55 +306,82 @@ export function createRoutine(random = Math.random, memory = {}, { onVisit, dest
   }
 
   // --- Sync standup lifecycle ---------------------------------------------
-  // Idle agents gather at the meeting-room table and take turns reporting on
-  // their work. `sync` is null unless a standup is pending or in progress.
+  // A random group of idle agents gathers at the meeting-room table and holds
+  // a short scripted conversation, addressing each other by name. `sync` is
+  // undefined unless a standup is pending, in progress, or just finished.
+  function shuffled(list) {
+    const copy = list.slice();
+    for (let index = copy.length - 1; index > 0; index--) {
+      const swap = Math.floor(random() * (index + 1));
+      [copy[index], copy[swap]] = [copy[swap], copy[index]];
+    }
+    return copy;
+  }
+
   function startSync(time) {
     if (sync && !sync.finished) return false;
-    // The meeting table only has as many chairs as syncSeats, so invite at
-    // most that many idle agents, preferring those already at their desks.
-    // Everyone else keeps following their normal routine.
+    // The table has as many chairs as syncSeats. Invite a random group of two
+    // to four idle agents, preferring those already at their desks. Everyone
+    // else keeps following their normal routine.
     const idle = [...agents.values()].filter((agent) => agent.status === 'Idle');
-    if (idle.length < 1) return false;
+    if (idle.length < 2) return false;
+    const size = Math.min(idle.length, syncSeats.length, 2 + Math.floor(random() * (syncSeats.length - 1)));
     const invited = [
-      ...idle.filter((agent) => agent.phase === 'desk'),
-      ...idle.filter((agent) => agent.phase !== 'desk'),
-    ].slice(0, syncSeats.length);
+      ...shuffled(idle.filter((agent) => agent.phase === 'desk')),
+      ...shuffled(idle.filter((agent) => agent.phase !== 'desk')),
+    ].slice(0, size);
     const seats = syncSeats.slice(0, invited.length);
-    sync = {
-      invited, seats, order: invited.slice(),
-      gatherUntil: time + 40, started: null, finished: false,
-    };
-    // Assign each invited agent at a desk a seat up front so reservations
-    // block others. Agents who are out will claim a free seat once home.
-    sync.order.forEach((agent, index) => {
-      if (agent.phase === 'desk' && seats[index] && !reservations.has(seats[index])) depart(agent, seats[index]);
+    sync = { invited, seats, gatherUntil: time + 40, started: null, finished: false, script: [] };
+    // Seat invited agents who are at their desks right away. Agents who are
+    // out will claim a free seat once they get back.
+    invited.forEach((agent, index) => {
+      if (agent.phase === 'desk' && !reservations.has(seats[index])) depart(agent, seats[index]);
     });
     return true;
   }
 
   function startSyncWhenReady(time) {
-    if (!sync || sync.finished || sync.started !== null) return;
+    if (!sync || sync.finished) return;
+    if (sync.started !== null) {
+      if (time - sync.started >= sync.ends) sync.finished = true;
+      return;
+    }
     const arrived = sync.invited.filter((agent) => agent.phase === 'visiting' && sync.seats.includes(agent.spot));
-    if (arrived.length && (arrived.length === sync.invited.length || time >= sync.gatherUntil)) {
+    if (arrived.length < Math.min(2, sync.invited.length)) {
+      // Nobody (or only one agent) made it to the table. Call it off rather
+      // than leave them waiting forever.
+      if (time >= sync.gatherUntil + 30) sync.finished = true;
+      return;
+    }
+    if (arrived.length === sync.invited.length || time >= sync.gatherUntil) {
       sync.started = time;
+      // Give each line time to be read: longer lines stay up a little longer.
+      let at = 0.6;
+      sync.script = buildSyncScript(shuffled(arrived), random).map((entry) => {
+        const start = at;
+        at += Math.min(5.5, Math.max(3, 1.6 + entry.line.length * 0.05));
+        return { ...entry, start, end: at };
+      });
+      sync.ends = at + 1.5;
     }
   }
 
   function describeSync(agent, time) {
-    if (sync.started === null) return { label: 'Gathering for the sync', pose: 'sitting', seatHeight: agent.spot.seatHeight };
-    const turnTime = (time - sync.started) / 3.4;
-    const turn = Math.floor(turnTime);
-    const speaker = sync.order[turn % sync.order.length];
-    const line = speaker === agent ? syncLineFor(agent, turn) : undefined;
-    const activity = {
-      label: speaker === agent ? 'Reporting at the sync' : 'Listening at the sync',
-      pose: 'sitting', seatHeight: agent.spot.seatHeight,
-    };
-    if (turn >= sync.order.length * 2) {
+    const seated = { pose: 'sitting', seatHeight: agent.spot.seatHeight };
+    if (sync.started === null) return { label: 'Gathering for the sync', ...seated };
+    const elapsed = time - sync.started;
+    if (elapsed >= sync.ends) {
       sync.finished = true;
-      return { ...activity, label: 'Sync finished' };
+      return { label: 'Sync finished', ...seated };
     }
-    return { ...activity, line, gesture: line ? 'speaking' : 'listening', gestureProgress: turnTime - turn };
+    const entry = sync.script.find(({ start, end }) => elapsed >= start && elapsed < end);
+    const speaking = entry?.speaker === agent;
+    return {
+      label: speaking ? 'Reporting at the sync' : 'Listening at the sync', ...seated,
+      line: speaking ? entry.line : undefined,
+      gesture: speaking ? 'speaking' : 'listening',
+      gestureProgress: entry ? (elapsed - entry.start) / (entry.end - entry.start) : 0,
+    };
   }
 
   function joinSync(agent) {
@@ -521,6 +548,9 @@ export function createRoutine(random = Math.random, memory = {}, { onVisit, dest
     },
     startSync(time) {
       return startSync(time);
+    },
+    syncActive() {
+      return Boolean(sync && !sync.finished);
     },
     update(time, seconds, present) {
       const clock = officeClock(time);
