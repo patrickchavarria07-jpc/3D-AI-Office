@@ -75,10 +75,23 @@ async function draftJSON(request, endpoint, apiKey, instruction, input) {
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: instruction }] },
       contents: [{ role: 'user', parts: [{ text: JSON.stringify(input) }] }],
-      generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 1200 },
+      generationConfig: {
+        responseMimeType: 'application/json',
+        maxOutputTokens: 1200,
+        thinkingConfig: { thinkingLevel: 'MINIMAL' },
+      },
     }),
   });
-  if (!response.ok) throw new Error('Planner request failed', { cause: response.status });
+  if (!response.ok) {
+    let detail = '';
+    try {
+      const errBody = await response.json();
+      detail = errBody?.error?.message ? `: ${errBody.error.message}` : '';
+    } catch {
+      // Non-JSON error body — fall through with just the status.
+    }
+    throw new Error(`Planner request failed${detail}`, { cause: response.status });
+  }
   const result = await response.json();
   const text = result.candidates?.[0]?.content?.parts?.filter((part) => !part.thought)
     .map((part) => part.text ?? '').join('') ?? '';
@@ -139,6 +152,8 @@ export async function runPlanner({ body, apiKey, endpoint, request }) {
     if (error.cause === 429) {
       return { status: 429, error: 'Gemini is rate limited or out of quota. Check your usage and retry.' };
     }
-    return { status: 502, error: 'The planner could not finish. Check Gemini settings and your connection, then retry.' };
+    const detail = (error.message && error.message !== 'Planner request failed')
+      ? ` (${error.message})` : '';
+    return { status: 502, error: `The planner could not finish${detail}. Check Gemini settings and your connection, then retry.` };
   }
 }

@@ -88,10 +88,26 @@ export async function runUapResearch({ body, apiKey, endpoint, request }) {
         feedback: typeof body.feedback === 'string' ? body.feedback.trim().slice(0, 1000) : '',
         releases: releases.map(({ id, title, credit, description, assessment }) => ({ id, title, credit, description, assessment })),
       }) }] }],
-      generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 1600 },
+      generationConfig: {
+        responseMimeType: 'application/json',
+        maxOutputTokens: 1600,
+        thinkingConfig: { thinkingLevel: 'MINIMAL' },
+      },
     }),
   });
-  if (!response.ok) return { status: response.status === 429 ? 429 : 502, error: 'Gemini could not draft the UAP briefs. Check model access or quota and retry.' };
+  if (!response.ok) {
+    let detail = '';
+    try {
+      const errBody = await response.json();
+      detail = errBody?.error?.message ? ` (${errBody.error.message})` : '';
+    } catch {
+      // Non-JSON error body — fall through with just the status.
+    }
+    return {
+      status: response.status === 429 ? 429 : 502,
+      error: `Gemini could not draft the UAP briefs (HTTP ${response.status})${detail}. Check model access or quota and retry.`,
+    };
+  }
   const result = await response.json();
   const raw = result.candidates?.[0]?.content?.parts?.filter((part) => !part.thought).map((part) => part.text).join('') ?? '';
   const drafts = parseJson(raw);
