@@ -45,6 +45,18 @@ Run the local Vite server and save a key in **Gemini settings**. In **Tasks → 
 
 The research server checks Wikipedia and Crossref for written sources and Wikimedia Commons for visuals. Gemini uses that material to draft two briefs with at least two distinct licensed images apiece. Review the script, sources, and item-page credits in each brief. Approve each independently or use **Request changes** to send revision notes. On an older approved brief with fewer than two images, **Find more images** returns the brief to research. Briefs and approvals are saved in this browser. Approval completes the research brief.
 
+### Originality guardrails
+
+YouTube's inauthentic-content policy judges a channel's uploads as a whole, so the maker builds variation into every batch instead of stamping out one template:
+
+- **Rotating openers.** Trivia-framed briefs no longer hard-code “Did you know?”. Research picks the least-recently-used opener from a pool of eight, uses a different one for each brief in a batch, and rejects any hook whose opening words repeat a recent upload. UAP setups rotate the same way.
+- **Editorial take.** Every new brief carries a `take` — one original sentence about what people usually get wrong or why it matters — and the narration must deliver it as its closing beat. A draft without a take fails research; if the model leaves the take out of the script, it is appended as the final sentence.
+- **Format and style variety.** The review drawer shows the recent format mix and flags a run of same-format briefs. Each render derives a stable visual style variant (caption size, accent color, zoom pacing) from the brief so consecutive videos are not pixel-identical.
+- **Substantive review.** The drawer's originality check lists the opener, hook uniqueness against recent uploads, take delivery, format mix, and style variant. **Revise hook, take, and narration** lets the reviewer rewrite any line in their own words; revisions are timestamped and surfaced in the panel.
+- **Cadence.** Approving a brief records a timestamp. At three or more approvals in the past 24 hours, the New task dialog and the review drawer recommend the healthy 1–3-a-day pace.
+
+The client sends recent hooks and openers with every research request; the server enforces the checks and skips candidates that fail them. Legacy briefs without a take still render and can be approved.
+
 ## Make a video
 
 For a footage-first Short, choose **New task → UFO/UAP Sightings**. A Research bot drafts two briefs from a starter library of official DVIDS releases and checks each release for footage and a public-domain label. Review the narrated setup, clip window, credit, and closing assessment. The render holds the excerpt’s first frame during the setup, plays the clip with its original audio when present, then narrates the closing assessment. The optional energetic voice uses one Gemini request per caption segment on UAP renders. [AARO official UAP imagery](https://www.aaro.mil/UAP-Cases/Official-UAP-Imagery/)

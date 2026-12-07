@@ -4,6 +4,7 @@ import { backendChoices } from './backends.js';
 import { personalities, personalityFor } from './personalities.js';
 import { deskCapacity } from './layout.js';
 import { historyPrompt, uapPrompt, formatPresets } from './history-shorts.js';
+import { recentApprovalCount, summarizeFormats } from './originality.js';
 import { createTaskWorkspace } from './task-workspace.js';
 import { node, taskButton, taskChip } from './ui-elements.js';
 
@@ -31,6 +32,7 @@ export function createUI({ tasks, selectAgent, setStatus, addAgent, editAgent, r
   const taskForm = document.querySelector('#task-form');
   const focusLabel = document.querySelector('#task-focus-label');
   const customTaskNote = document.querySelector('#custom-task-note');
+  const cadenceNote = document.querySelector('#cadence-note');
   const removePresetButton = document.querySelector('#remove-task-preset');
   const planButton = document.querySelector('#plan-task');
   const attachmentsInput = document.querySelector('#task-attachments');
@@ -147,6 +149,20 @@ export function createUI({ tasks, selectAgent, setStatus, addAgent, editAgent, r
     taskForm.elements.role.disabled = history;
     if (history) taskForm.elements.role.value = 'Research';
     else if (Object.hasOwn(taskTypes, value) && taskTypes[value].role) taskForm.elements.role.value = taskTypes[value].role;
+    // Cadence nudge: steady, varied uploads are what YouTube's policies reward
+    // over mass-produced batches, so the dialog says so before you queue more.
+    if (history) {
+      const approvals = recentApprovalCount(tasks);
+      const formats = tasks.filter((item) => item.artifacts.brief && item.artifacts.brief.kind !== 'uap')
+        .map((item) => item.artifacts.format || item.artifacts.brief.format).filter(Boolean);
+      const parts = [];
+      if (approvals >= 3) parts.push(`${approvals} briefs approved in the past 24h.`);
+      parts.push('A healthy pace is 1–3 a day, with hooks and formats varied across uploads.');
+      const mix = summarizeFormats(formats.slice(-8));
+      if (mix) parts.push(`Recent mix: ${mix}.`);
+      cadenceNote.textContent = parts.join(' ');
+      cadenceNote.hidden = false;
+    } else cadenceNote.hidden = true;
   }
   taskForm.elements.type.addEventListener('change', () => {
     const builtIn = taskForm.elements.type.value;

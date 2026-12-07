@@ -7,6 +7,7 @@ import {
 import { loadTasks, saveTasks, taskRole, taskTypes } from './tasks.js';
 import { backendRunsOnServer, resolveBackend } from './backends.js';
 import { countShortsImages, isHistoryTask, isVideoTask, targetShortsImages, formatPresets } from './history-shorts.js';
+import { hookOpenerOf } from './originality.js';
 import { completeLineFor } from './personalities.js';
 import { highlightRegion, replayPlan } from './shorts-edits.js';
 import { createUI } from './ui.js';
@@ -208,14 +209,23 @@ const ui = createUI({
       const replay = replayPlan(changes.replay, brief.footage);
       if (!replay) return false;
       edited = { ...brief, replay };
-    } else {
+    } else if (typeof changes?.startWord === 'number') {
       const beat = brief.storyboard?.find((item) => item.startWord === changes.startWord);
       if (beat?.kind !== 'document') return false;
       const highlight = highlightRegion(changes.highlight);
       if (changes.highlight && !highlight) return false;
       edited = { ...brief, storyboard: brief.storyboard.map((item) => item === beat ?
         { ...item, highlight, focusDetail: Boolean(highlight && changes.focusDetail) } : item) };
-    }
+    } else if (changes && ('hook' in changes || 'script' in changes || 'take' in changes)) {
+      // Text revision: rewriting the hook, take, or narration in the reviewer's
+      // own words is the authentic editorial edit YouTube's inauthentic-content
+      // policy asks for. revisedAt records that a human touched the brief.
+      const hook = typeof changes.hook === 'string' ? changes.hook.trim().slice(0, 300) : brief.hook;
+      const script = typeof changes.script === 'string' ? changes.script.trim().slice(0, 1300) : brief.script;
+      const take = typeof changes.take === 'string' ? changes.take.trim().slice(0, 300) : brief.take ?? '';
+      if (!hook || !script) return false;
+      edited = { ...brief, hook, script, take, revisedAt: new Date().toISOString() };
+    } else return false;
     updateTask(tasks, id, { artifacts: { ...task.artifacts, brief: edited } });
     saveTaskChanges();
     return true;
@@ -250,6 +260,9 @@ const ui = createUI({
     const task = getTask(tasks, id);
     if (task?.artifacts.kind === 'history-brief' && !approved && !feedback?.trim()) return false;
     if (!reviewTask(id, approved, tasks, agents)) return false;
+    // Approval timestamps drive the cadence nudge: steady, varied uploads are
+    // what YouTube's policies reward over mass-produced batches.
+    if (approved && task.artifacts.kind === 'history-brief') task.artifacts.approvedAt = Date.now();
     if (task.artifacts.kind === 'history-brief' && !approved) {
       task.artifacts.feedback = feedback.trim();
       startTask(task);
@@ -430,13 +443,20 @@ async function runResearch(task) {
   const controller = new AbortController();
   taskRuns.set(task.id, controller);
   const { brief: previous, feedback, addImages, pending, attemptedTopics, workflow, format } = task.artifacts;
-  const topics = tasks.filter((other) => other.id !== task.id && other.artifacts.brief)
-    .map((other) => other.artifacts.brief.topic);
+  const otherBriefs = tasks.filter((other) => other.id !== task.id && other.artifacts.brief)
+    .map((other) => other.artifacts.brief);
+  const topics = otherBriefs.map((brief) => brief.topic);
+  // Recent hooks and openers feed the originality guardrails: research must
+  // not repeat the channel's recent openings or hook phrasing.
+  const recentHooks = otherBriefs
+    .map((brief) => brief.hook || (brief.kind === 'uap' ? brief.script : ''))
+    .filter((hook) => typeof hook === 'string' && hook.trim()).slice(-16);
+  const recentOpeners = recentHooks.map(hookOpenerOf).filter(Boolean);
   try {
     const response = await fetch(workflow === 'uap' ? '/api/gemini/uap-research' : '/api/gemini/history-research', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt: task.description, topics, previous, feedback, addImages, pending, attemptedTopics, style: task.artifacts.style, format: task.artifacts.format }),
+      body: JSON.stringify({ prompt: task.description, topics, previous, feedback, addImages, pending, attemptedTopics, style: task.artifacts.style, format: task.artifacts.format, recentHooks, recentOpeners }),
       signal: controller.signal,
     });
     const result = await response.json();
