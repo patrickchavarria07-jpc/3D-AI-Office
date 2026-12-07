@@ -8,6 +8,7 @@ const ideas = ['Roman concrete', 'Antikythera mechanism', 'The Loch Ness hoax'].
 }));
 const draft = {
   title: 'A historical curiosity', hook: 'Here is the surprising part.', script: 'A test narration.',
+  take: 'A test narration with a clear point.',
   shots: ['Show the artifact', 'Show a different view'], sourceIndexes: [0, 1], visualIndexes: [0, 1],
 };
 
@@ -24,7 +25,13 @@ function fixture(options = {}) {
       if (options.geminiStatus) {
         return new Response(JSON.stringify({ error: 'mock failure' }), { status: options.geminiStatus });
       }
-      const output = input.sources ? { ...draft, ...options.draft } : ideas;
+      // Suffix the topic so each brief in a batch carries its own hook, the
+      // way Gemini writes per-topic hooks, and intra-batch duplicate checks
+      // see distinct briefs.
+      const output = input.sources ? {
+        ...draft, ...options.draft,
+        hook: `${options.draft?.hook ?? draft.hook} About ${input.topic}.`,
+      } : ideas;
       let text = JSON.stringify(output);
       if (options.badJson) text = 'this is not valid json';
       if (options.wrap) text = '```json\n' + text + '\n```';
@@ -89,7 +96,8 @@ test('weekly research skips archived topics and saves only source and visual rec
   assert.equal(result.briefs[0].visuals[0].credit, 'Jane Doe');
   assert.equal(result.briefs[0].visuals.length, 2);
   assert.equal(result.briefs[0].script, 'Did you know? A test narration.');
-  assert.equal(result.briefs[0].hook, 'Did you know? Here is the surprising part.');
+  assert.equal(result.briefs[0].hook, 'Did you know? Here is the surprising part. About Antikythera mechanism.');
+  assert.equal(result.briefs[0].take, 'A test narration with a clear point.');
   assert.equal(requests[1].sources[1].excerpt, 'Research evidence.');
 });
 
@@ -208,6 +216,52 @@ test('brief style does not force the "Did you know?" trivia opening', async () =
     assert.ok(brief.hook && !brief.hook.startsWith('Did you know?'), `hook should not start with Did you know?, got: ${brief.hook}`);
     assert.ok(brief.script && !brief.script.startsWith('Did you know?'), `script should not start with Did you know?, got: ${brief.script}`);
   }
+});
+
+test('research rotates the trivia opener against recent uploads and across the batch', async () => {
+  const { request } = fixture();
+  const result = await runHistoryResearch({
+    body: { prompt: 'History', style: 'did-you-know', recentOpeners: ['Did you know?'] },
+    apiKey: 'test-key', endpoint, request,
+  });
+  assert.equal(result.status, 200);
+  assert.equal(result.briefs.length, 2);
+  assert.ok(result.briefs[0].hook.startsWith('Here is a fact most people miss:'), result.briefs[0].hook);
+  assert.ok(result.briefs[0].script.startsWith('Here is a fact most people miss:'), result.briefs[0].script);
+  // The second brief in the batch rotates again instead of reusing the opener.
+  assert.ok(result.briefs[1].hook.startsWith('Most people get this detail wrong:'), result.briefs[1].hook);
+});
+
+test('fresh briefs require an editorial take the narration can deliver', async () => {
+  const { request } = fixture({ draft: { take: '' } });
+  const result = await runHistoryResearch({ body: { prompt: 'History' }, apiKey: 'test-key', endpoint, request });
+  assert.equal(result.status, 502);
+  assert.deepEqual(result.pending, []);
+});
+
+test('research appends the take when the model leaves it out of the narration', async () => {
+  const { request } = fixture({ draft: { take: 'The forgotten aqueduct still carries water today.' } });
+  const result = await runHistoryResearch({
+    body: { prompt: 'History', style: 'brief' }, apiKey: 'test-key', endpoint, request,
+  });
+  assert.equal(result.status, 200);
+  for (const brief of result.briefs) {
+    assert.ok(brief.script.endsWith('The forgotten aqueduct still carries water today.'), brief.script);
+    assert.ok(!brief.script.startsWith('Did you know?'), brief.script);
+  }
+});
+
+test('research rejects hooks that repeat recent uploads', async () => {
+  // Pin the draft hook so both batch candidates collide with the recent hook's
+  // first eight words; every candidate is then rejected as a repeat.
+  const repeated = 'Here is the surprising part. About Roman concrete.';
+  const { request } = fixture({ draft: { hook: repeated } });
+  const result = await runHistoryResearch({
+    body: { prompt: 'History', recentHooks: [repeated] },
+    apiKey: 'test-key', endpoint, request,
+  });
+  assert.equal(result.status, 502);
+  assert.deepEqual(result.pending, []);
 });
 
 test('research searches community and archive sources and includes them as evidence', async () => {

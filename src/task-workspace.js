@@ -1,9 +1,10 @@
 import { countShortsImages, isHistoryTask, isVideoTask, publicLink, targetShortsImages } from './history-shorts.js';
+import { deliversTake, hookOpenerOf, isDuplicateHook, recentApprovalCount, styleVariant, summarizeFormats } from './originality.js';
 import { canAssignTask, canRemoveTask } from './state.js';
 import { groupTasks, newlyReviewable, queueSections } from './task-queue.js';
 import { taskRole } from './tasks.js';
 import { node, taskButton, taskChip } from './ui-elements.js';
-import { documentEditor, replayEditor } from './brief-editor.js';
+import { documentEditor, replayEditor, textEditor } from './brief-editor.js';
 
 const taskTypes = {
   research: 'Research', script: 'Script', render: 'Video render',
@@ -38,14 +39,58 @@ function sourceLinks(items) {
   return list;
 }
 
-function briefContent(brief, save) {
+// Precomputed originality notes for the review drawer: opener rotation, hook
+// uniqueness against other briefs, take delivery, format variety, and the
+// brief's visual style variant. `others` are the briefs of other tasks.
+function originalityNotes(brief, others) {
+  const notes = [];
+  const opening = brief.hook || (brief.kind === 'uap' ? brief.script : '');
+  const opener = hookOpenerOf(opening);
+  notes.push(opener
+    ? { text: `Opening phrase: “${opener}” — the pool rotates between episodes.` }
+    : { text: 'Opening: free-form hook, no fixed phrase.' });
+  const recentHooks = others
+    .map((other) => other.hook || (other.kind === 'uap' ? other.script : ''))
+    .filter((hook) => typeof hook === 'string' && hook.trim());
+  if (isDuplicateHook(opening, recentHooks)) {
+    notes.push({ text: 'Warning: this hook repeats the phrasing of a recent upload.', warn: true });
+  } else {
+    notes.push({ text: 'Hook phrasing is distinct from recent uploads.' });
+  }
+  if (brief.kind !== 'uap') {
+    if (brief.take) {
+      notes.push(deliversTake(brief.script, brief.take)
+        ? { text: 'Narration delivers the editorial take.' }
+        : { text: 'The narration does not yet deliver the take — revise before approving.', warn: true });
+    } else {
+      notes.push({ text: 'No editorial take — legacy brief written before the take field.' });
+    }
+  }
+  const formats = others.map((other) => other.format).filter((format) => typeof format === 'string' && format);
+  const mix = summarizeFormats(formats.slice(-8));
+  if (mix) notes.push({ text: `Recent format mix: ${mix}.` });
+  const streak = formats.slice(-5);
+  if (streak.length >= 3 && new Set(streak).size === 1) {
+    notes.push({ text: `The last ${streak.length} briefs all used “${streak[0]}” — vary the format for the next upload.`, warn: true });
+  }
+  notes.push({ text: `Visual style: ${styleVariant(brief).label}.` });
+  if (brief.revisedAt) notes.push({ text: `Manually revised ${new Date(brief.revisedAt).toLocaleString()}.` });
+  return notes;
+}
+
+function briefContent(brief, save, notes = []) {
   const content = node('div', 'history-brief');
+  if (notes.length) {
+    content.append(node('h3', '', 'Originality check'));
+    for (const note of notes) content.append(node('p', note.warn ? 'task-error' : 'task-meta', note.text));
+  }
   if (brief.format && brief.format !== 'standard' && brief.kind !== 'uap') {
     const formatNames = { listicle: 'Top 5 listicle', comparison: 'Comparison', timeline: 'Timeline story' };
     content.append(node('h3', '', 'Format'), node('p', 'task-meta', formatNames[brief.format] ?? brief.format));
   }
   if (brief.question) content.append(node('h3', '', 'Episode question'), node('p', '', brief.question));
   if (brief.takeaway) content.append(node('h3', '', 'Viewer takeaway'), node('p', '', brief.takeaway));
+  if (brief.take) content.append(node('h3', '', 'Editorial take'), node('p', '', brief.take));
   if (brief.kind === 'uap') {
     const { footage } = brief;
     content.append(node('h3', '', 'Narrated setup'), node('p', '', brief.script),
@@ -98,6 +143,11 @@ function briefContent(brief, save) {
     node('h3', '', 'Historical sources'), sourceLinks(brief.sources),
     node('h3', '', 'Visuals and credits'), sourceLinks(brief.visuals));
   if (brief.uncertainty) content.append(node('h3', '', 'Historical uncertainty'), node('p', '', brief.uncertainty));
+  if (save) {
+    const editor = node('details', 'drawer-prompt');
+    editor.append(node('summary', '', 'Revise hook, take, and narration'), textEditor(brief, save));
+    content.append(editor);
+  }
   return content;
 }
 
@@ -365,13 +415,20 @@ export function createTaskWorkspace({ startTask, reviewTask, openVideo, findMore
     const workingMessage = task.status === 'in_progress' &&
       (isVideoTask(task) ? 'Rendering locally…' : isHistoryTask(task) ? 'Checking sources and drafting…' : '');
     const editable = ['needs_review', 'done'].includes(task.status) && !busyVideo(task);
-    const contentKey = [task.artifacts.brief, task.artifacts.video, task.description, task.artifacts.error, workingMessage, editable];
+    const others = taskList.filter((item) => item.id !== task.id && item.artifacts.brief)
+      .map((item) => item.artifacts.brief);
+    const notes = task.artifacts.brief ? originalityNotes(task.artifacts.brief, others) : [];
+    const notesKey = notes.map((note) => `${note.warn ? '!' : ''}${note.text}`).join('|');
+    const approvals = recentApprovalCount(taskList);
+    const contentKey = [task.artifacts.brief, task.artifacts.video, task.description, task.artifacts.error,
+      workingMessage, editable, notesKey];
     if (contentKey.some((value, index) => value !== openedContent[index])) {
       openedContent = contentKey;
       const content = [];
       if (task.artifacts.error) content.push(node('p', 'task-error', task.artifacts.error));
       if (workingMessage) content.push(node('p', 'task-meta', workingMessage));
-      if (task.artifacts.brief) content.push(briefContent(task.artifacts.brief, editable && ((changes) => editBrief(task.id, changes))));
+      if (task.artifacts.brief) content.push(briefContent(task.artifacts.brief,
+        editable && ((changes) => editBrief(task.id, changes)), notes));
       if (task.artifacts.video) content.push(videoContent(task.artifacts.video));
       if (task.description) {
         const prompt = node('details', 'drawer-prompt');
@@ -388,7 +445,8 @@ export function createTaskWorkspace({ startTask, reviewTask, openVideo, findMore
       feedbackDraft = '';
     }
     const key = JSON.stringify([task.status, readyToStart(task), busyVideo(task), canRemoveTask(task, taskList),
-      editingFeedback, submittedFeedback, submissionMessage, Boolean(task.artifacts.error), Boolean(task.artifacts.brief)]);
+      editingFeedback, submittedFeedback, submissionMessage, Boolean(task.artifacts.error), Boolean(task.artifacts.brief),
+      approvals]);
     if (key === actionsKey) return;
     actionsKey = key;
     const restoreActionFocus = drawerActions.contains(document.activeElement);
@@ -418,6 +476,10 @@ export function createTaskWorkspace({ startTask, reviewTask, openVideo, findMore
     }
     if (canRemoveTask(task, taskList)) actions.append(removeButton(task));
     const elements = [actions];
+    if (approvals >= 3) {
+      elements.push(node('p', 'task-meta',
+        `${approvals} briefs approved in the past 24h — a healthy pace is 1–3 a day for steady, varied uploads.`));
+    }
     if (editingFeedback && task.status === 'needs_review') elements.unshift(feedbackForm(task));
     else if ((submittedFeedback || (task.status === 'failed' && feedbackDraft)) && task.status !== 'done') {
       elements.unshift(node('p', 'task-meta', task.status === 'failed'

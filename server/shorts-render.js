@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { existsSync } from 'node:fs';
 import { countShortsImages, minimumShortsImages, publicLink } from '../src/history-shorts.js';
+import { styleVariant } from '../src/originality.js';
 import { generateShortsSpeech } from './shorts-speech.js';
 import { generateKokoroSpeech, timeKokoroCaptions } from './kokoro-speech.js';
 import { buildTimeline, captionSegments, cueAudio, readStoryboard } from './shorts-storyboard.js';
@@ -139,7 +140,10 @@ const mapPoint = (lon, lat) => [Math.round(540 + lon * 2.55), Math.round(900 - l
 const coastline = land.map((ring) => ring.map(([lon, lat]) => mapPoint(lon / 10, lat / 10).join(' '))
   .join(' l '));
 
-function makeSubtitles(title, lines, timings, duration, scenes, closingIndex = -1, closingStart = 0, archiveVideo = false, listicle = false) {
+// `look` is the brief's style variant: caption/title sizing, accent color, and
+// zoom pacing rotate per brief so consecutive uploads are not pixel-identical.
+function makeSubtitles(title, lines, timings, duration, scenes, closingIndex = -1, closingStart = 0,
+  archiveVideo = false, listicle = false, look = styleVariant({})) {
   const escape = (text) => text.replace(/[{}\\]/g, '').replace(/\s+/g, ' ').trim();
   const event = (layer, start, end, style, text) =>
     `Dialogue: ${layer},${timestamp(start)},${timestamp(end)},${style},,0,0,0,,${text}`;
@@ -157,7 +161,7 @@ function makeSubtitles(title, lines, timings, duration, scenes, closingIndex = -
     if (listicle && scene.kind !== 'closing') {
       listicleNumber += 1;
       events.push(event(2, scene.start, scene.end, 'Callout',
-        String.raw`{\\an8\\pos(150,180)\\fs96\\1c&HEFBF75&\\bord0}` + listicleNumber));
+        String.raw`{\\an8\\pos(150,180)\\fs96\\1c&H` + look.accent + String.raw`&\\bord0}` + listicleNumber));
     }
     if (scene.kind === 'source' || scene.kind === 'intro') {
       if (scene.kind === 'source') events.push(event(2, scene.start, scene.end, 'Callout', archiveVideo ? 'Public-domain archive footage' : 'Official source footage'));
@@ -209,9 +213,9 @@ WrapStyle: 0
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Title,Arial,74,&H00FFFFFF,&H00FFFFFF,&H00151822,&H00151822,-1,0,0,0,100,100,0,0,3,10,0,8,100,100,160,1
-Style: Caption,Arial,64,&H00FFFFFF,&H00FFFFFF,&H00151822,&H00151822,-1,0,0,0,100,100,0,0,3,10,0,2,90,150,265,1
-Style: Callout,Arial,58,&H0083EBCA,&H00FFFFFF,&H00151822,&H00151822,-1,0,0,0,100,100,0,0,3,8,0,8,100,130,400,1
+Style: Title,Arial,${look.titleSize},&H00FFFFFF,&H00FFFFFF,&H00151822,&H00151822,-1,0,0,0,100,100,0,0,3,10,0,8,100,100,160,1
+Style: Caption,Arial,${look.captionSize},&H00FFFFFF,&H00FFFFFF,&H00151822,&H00151822,-1,0,0,0,100,100,0,0,3,10,0,2,90,150,${look.captionMargin},1
+Style: Callout,Arial,58,&H00${look.accent},&H00FFFFFF,&H00151822,&H00151822,-1,0,0,0,100,100,0,0,3,8,0,8,100,130,400,1
 Style: MapCredit,Arial,29,&H00D5C2AC,&H00FFFFFF,&H00151822,&H00151822,0,0,0,0,100,100,0,0,1,0,0,2,90,90,510,1
 
 [Events]
@@ -231,6 +235,9 @@ export async function renderShort({ body, root, mediaId, signal, apiKey, request
   }
   const localBinary = join(root, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
   const ffmpeg = process.env.FFMPEG_PATH || (existsSync(localBinary) ? localBinary : 'ffmpeg');
+  // Caption styling and zoom pacing rotate per brief so consecutive renders
+  // from the pipeline are not visually identical.
+  const look = styleVariant(brief);
   const cwd = join(root, `work-${mediaId}`);
   await mkdir(cwd);
   try {
@@ -372,7 +379,7 @@ export async function renderShort({ body, root, mediaId, signal, apiKey, request
     const subtitleClosingIndex = archiveVideo ? 0 : (uap ? setupCount : -1);
     const subtitleClosingStart = archiveVideo ? introSeconds : clipEnd;
     await writeFile(join(cwd, 'captions.ass'), makeSubtitles(brief.title.slice(0, 100), lines, timings, duration, scenes,
-      subtitleClosingIndex, subtitleClosingStart, archiveVideo, listicle));
+      subtitleClosingIndex, subtitleClosingStart, archiveVideo, listicle, look));
 
     const isFootage = (scene) => ['source', 'intro', 'replay', 'freeze'].includes(scene.kind);
     const inputs = scenes.flatMap((scene) => {
@@ -390,7 +397,9 @@ export async function renderShort({ body, root, mediaId, signal, apiKey, request
       if (!scene.image) return `[${index}:v]trim=end_frame=${slideFrames},setsar=1,format=yuv420p[v${index}]`;
       const progress = `on/${Math.max(1, slideFrames - 1)}`;
       const motion = scene.motion || (scene.kind === 'document' ? 'hold' : index % 2 === 0 ? 'zoom-in' : 'zoom-out');
-      const zoom = motion === 'hold' ? '1' : motion === 'zoom-in' ? `1.02+0.14*${progress}` : `1.16-0.14*${progress}`;
+      const depth = look.zoom.toFixed(2);
+      const zoom = motion === 'hold' ? '1' : motion === 'zoom-in' ? `1.02+${depth}*${progress}` :
+        `${(1.02 + look.zoom).toFixed(2)}-${depth}*${progress}`;
       const region = scene.highlight;
       const highlight = region ? `drawbox=x=iw*${region.x / 100}:y=ih*${region.y / 100}:w=iw*${region.width / 100}:h=ih*${region.height / 100}:color=0xefbf75:t=12` :
         'drawbox=color=0xefbf75:t=10';

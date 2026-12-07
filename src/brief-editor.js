@@ -104,6 +104,39 @@ export function documentEditor(visual, beat, save) {
   return form;
 }
 
+// Hook, take, and narration fields for the reviewer's own rewrite — the
+// authentic editorial edit YouTube's inauthentic-content policy rewards.
+export function textEditor(brief, save) {
+  const form = node('form', 'brief-edit');
+  const hookLabel = node('label', '', 'Hook');
+  const hook = node('input', '');
+  hook.type = 'text';
+  hook.maxLength = 300;
+  hook.required = true;
+  hook.value = brief.hook ?? '';
+  hookLabel.append(hook);
+  const takeLabel = node('label', '', 'Editorial take — what people get wrong or why it matters');
+  const take = node('input', '');
+  take.type = 'text';
+  take.maxLength = 300;
+  take.value = brief.take ?? '';
+  takeLabel.append(take);
+  const scriptLabel = node('label', '', 'Narration');
+  const script = node('textarea', '');
+  script.maxLength = 1300;
+  script.required = true;
+  script.rows = 8;
+  script.value = brief.script ?? '';
+  scriptLabel.append(script);
+  form.append(hookLabel, takeLabel, scriptLabel);
+  finish(form, () => {
+    if (!hook.value.trim() || !script.value.trim()) return 'The hook and narration cannot be empty.';
+    return save({ hook: hook.value, script: script.value, take: take.value }) ? '' :
+      'This edit could not be saved while the brief is in use.';
+  });
+  return form;
+}
+
 export function replayEditor(brief, save) {
   const form = node('form', 'brief-edit');
   const { footage } = brief;
