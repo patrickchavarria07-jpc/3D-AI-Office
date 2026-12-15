@@ -199,7 +199,7 @@ export async function runCode({ language, source, input = '', timeoutMs = 8000, 
 // example a missing toolkit), that error is returned; if it is still alive
 // after the grace period, it is assumed to have opened its window.
 
-const launchGraceMs = 1500;
+const launchGraceMs = 2000;
 
 async function writeLaunchFile(language, source) {
   const dir = await mkdtemp(join(tmpdir(), 'office-launch-'));
