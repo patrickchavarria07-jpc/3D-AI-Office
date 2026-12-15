@@ -209,8 +209,10 @@ async function writeLaunchFile(language, source) {
   return { dir, file };
 }
 
-// Start a detached window process and watch it for a short grace period.
-function spawnWindow(command, args, cwd, graceMs) {
+// Start a window process and watch it for a short grace period. When
+// `killOnGrace` is set the process is stopped once it proves it is running
+// (a smoke test), instead of being left open for the user.
+function spawnWindow(command, args, cwd, graceMs, { killOnGrace = false } = {}) {
   return new Promise((resolve) => {
     let child;
     try {
@@ -244,6 +246,13 @@ function spawnWindow(command, args, cwd, graceMs) {
       resolve(value);
     };
     const timer = setTimeout(() => {
+      if (killOnGrace) {
+        // A smoke test: the app got far enough to stay alive, so its window
+        // opened. Stop it instead of leaving it on screen.
+        try { child.kill('SIGKILL'); } catch { /* already gone */ }
+        finish({ ok: true, running: true, stopped: true, pid: child.pid ?? null });
+        return;
+      }
       // Still alive after the grace period: the app is running. Let it keep
       // its window and stop holding the server's event loop open.
       child.unref();
@@ -324,7 +333,8 @@ export async function launchCode({ language, source, files = [], graceMs = launc
     if (language === 'python' && result.storeStub) { sawStoreStub = true; continue; }
     if (result.ok) return result;
     if (language === 'python' && result.exited && !sawStoreStub) {
-      return { ok: false, exited: true, exitCode: result.exitCode, error: launchErrorHint(result.error, result.stderr) };
+      const detail = launchErrorHint(result.error, result.stderr);
+      return { ok: false, exited: true, exitCode: result.exitCode, error: detail.hint, detail: detail.detail };
     }
     return { ok: false, error: result.error };
   }
@@ -334,21 +344,84 @@ export async function launchCode({ language, source, files = [], graceMs = launc
   return { ok: false, error: missingRuntimeError[language] || `No ${language} runtime was found on this machine.` };
 }
 
-// Turn a raw Python traceback into an actionable sentence when the window
-// toolkit is the thing that is missing.
-function launchErrorHint(message, stderr = '') {
-  const text = `${message ?? ''}\n${stderr ?? ''}`;
-  if (/No module named ['"]?_?tkinter/i.test(text)) {
-    return 'This app needs tkinter, which is missing from this Python install. Re-run the Python installer and tick "tcl/tk and IDLE", or on Linux install python3-tk.';
+// Smoke-test a window app: start it, and if it is still alive after the grace
+// period its window opened — then stop it. Used by the coding backend to
+// check a generated GUI before handing it to the user.
+export async function probeWindow({ language = 'python', source, graceMs = 2500 }) {
+  if (typeof source !== 'string' || !source.trim()) return { ok: false, error: 'There is no code to test.' };
+  const candidates = runtimeCandidates(language);
+  if (!candidates.length) {
+    return { ok: false, environment: true, error: missingRuntimeError[language] || `No ${language} runtime was found on this machine.` };
   }
-  if (/No module named ['"]?(PyQt|PySide|pygame|kivy|wx|customtkinter|PySimpleGUI)/i.test(text)) {
-    return `This app needs a third-party window library (${text.match(/No module named ['"]?([\w.]+)/i)?.[1] ?? 'GUI toolkit'}) that is not installed in this Python. Install it with pip, or ask the bot to rewrite the app with tkinter, which ships with Python.`;
+  const { dir, file } = await writeLaunchFile(language === 'python' ? 'python' : 'javascript', source);
+  let sawStoreStub = false;
+  for (const command of candidates) {
+    const result = await spawnWindow(command, [file], dir, graceMs, { killOnGrace: true });
+    if (result.missing) continue;
+    if (language === 'python' && result.storeStub) { sawStoreStub = true; continue; }
+    if (result.ok) return { ok: true, launched: true, windowed: true };
+    if (language === 'python' && result.exited) {
+      const detail = launchErrorHint(result.error, result.stderr);
+      return { ok: false, exited: true, exitCode: result.exitCode, error: detail.hint, detail: detail.detail };
+    }
+    return { ok: false, error: result.error };
   }
-  return text || 'The app exited before it could open a window.';
+  return {
+    ok: false, environment: true,
+    error: sawStoreStub
+      ? 'Python is not set up on this PC — Windows only offers the Microsoft Store placeholder.'
+      : missingRuntimeError[language] || `No ${language} runtime was found on this machine.`,
+  };
 }
 
-// Read the full source of a code file from the output folder when it is not
-// already inline (task artifacts carry a bounded preview).
+// True when a probe failure is about this computer (no toolkit installed, no
+// display, no Python) rather than a bug in the generated code. The coding
+// backend only asks the model to repair real code failures.
+export function environmentProblem(probe) {
+  if (!probe || probe.ok) return false;
+  if (probe.environment) return true;
+  const text = `${probe.error ?? ''}\n${probe.detail ?? ''}`;
+  if (/No module named ['"]?_?(?:tkinter|PyQt|PySide|pygame|kivy|wx|customtkinter|PySimpleGUI|PySide2)/i.test(text)) return true;
+  if (/no display name|DISPLAY environment variable|couldn't connect to display|could not connect to display/i.test(text)) return true;
+  if (/not set up on this PC|was not found on this machine|No .* runtime was found/i.test(text)) return true;
+  return false;
+}
+
+// Turn a raw Python traceback into an actionable sentence when the window
+// toolkit is the thing that is missing, plus the traceback itself so the Run
+// panel can show the short explanation and the full detail underneath.
+function launchErrorHint(message, stderr = '') {
+  const raw = `${stderr ?? ''}`.trim() || `${message ?? ''}`.trim();
+  const text = `${message ?? ''}\n${stderr ?? ''}`;
+  const detail = raw.split('\n').slice(-12).join('\n');
+  if (/No module named ['"]?_?tkinter/i.test(text)) {
+    return {
+      hint: 'This app needs tkinter, which is missing from this Python install. Re-run the Python installer and tick "tcl/tk and IDLE", or on Linux install python3-tk.',
+      detail,
+    };
+  }
+  if (/No module named ['"]?(PyQt|PySide|pygame|kivy|wx|customtkinter|PySimpleGUI)/i.test(text)) {
+    return {
+      hint: `This app needs a third-party window library (${text.match(/No module named ['"]?([\w.]+)/i)?.[1] ?? 'GUI toolkit'}) that is not installed in this Python. Install it with pip, or ask the bot to rewrite the app with tkinter, which ships with Python.`,
+      detail,
+    };
+  }
+  // A Tk error means the toolkit loaded and the app's own code used it wrongly
+  // (for example pack(pack_propagate=False)) — point at the offending line.
+  const tkMatch = text.match(/_tkinter\.TclError:\s*([^\n]*)/);
+  if (tkMatch) {
+    const line = text.match(/File "[^"]*main\.py", line (\d+)/g);
+    const lastLine = line?.pop()?.match(/line (\d+)/)?.[1] ?? '';
+    const messageText = tkMatch[1].trim();
+    return {
+      hint: `The app crashed while building its window — its tkinter code is wrong${lastLine ? ` (main.py line ${lastLine})` : ''}: ${messageText}. Open "Request changes" on this task, paste this error, and the bot will correct the code.`,
+      detail,
+    };
+  }
+  const summary = raw.split('\n').filter(Boolean).pop() ?? `The app exited before it could open a window (code ${message ?? 'unknown'}).`;
+  return { hint: `The app stopped before opening its window: ${summary}`, detail };
+}
+
 export async function readCodeFile(root, id) {
   if (!root || typeof id !== 'string' || !/^[0-9a-f-]{36}\.[a-z0-9]{1,5}$/i.test(id)) return '';
   try {
