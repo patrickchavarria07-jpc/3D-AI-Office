@@ -32,9 +32,20 @@ export function runtimeCandidates(language) {
 }
 
 const missingRuntimeError = {
-  python: 'Python was not found on this machine. Install Python 3 from https://www.python.org/downloads/ and reopen the terminal, or set PYTHON_PATH to the full path of python.exe / python3.',
+  python: 'Python was not found on this machine. Install Python 3 from https://www.python.org/downloads/ (tick "Add python.exe to PATH") and reopen the terminal, or set PYTHON_PATH to the full path of python.exe.',
   javascript: 'No JavaScript runtime was found on this machine.',
 };
+
+// Windows ships a Microsoft Store "app execution alias" named python.exe and
+// python3.exe. Running it prints a store message and exits with code 9009
+// instead of executing the script. Treat that output as "this candidate is not
+// a real interpreter" so the runner falls through to the next one (or reports
+// a clear install hint) instead of showing the stub's message.
+export function isStoreStub(stdout, stderr) {
+  const text = `${stdout ?? ''}\n${stderr ?? ''}`;
+  return /Microsoft Store|App execution aliases|app execution alias/i.test(text) ||
+    /Python was not found; run without arguments/i.test(text);
+}
 
 export function runtimeFor(language) {
   const [command] = runtimeCandidates(language);
@@ -106,12 +117,26 @@ export async function runCode({ language, source, input = '', timeoutMs = 8000, 
   const file = join(dir, `main.${extension}`);
   await writeFile(file, source);
   try {
+    let sawStoreStub = false;
     for (const command of candidates) {
       const result = await spawnOnce(command, file, { dir, input, timeoutMs, maxOutputBytes });
       // A launcher that is not installed (ENOENT) falls through to the next
       // candidate instead of failing the run.
       if (result.missing) continue;
+      // Windows' Microsoft Store alias prints a store message and exits with
+      // 9009 without running the script; skip it like a missing launcher.
+      if (language === 'python' && (isStoreStub(result.stdout, result.stderr) ||
+        (result.exitCode === 9009 && !result.stdout.trim()))) {
+        sawStoreStub = true;
+        continue;
+      }
       return result;
+    }
+    if (sawStoreStub && language === 'python') {
+      return {
+        ok: false,
+        error: 'Python is not set up on this PC — Windows only offers the Microsoft Store placeholder. Install Python 3 from https://www.python.org/downloads/ (tick "Add python.exe to PATH"), reopen the terminal, and run again. If Python is installed somewhere custom, set PYTHON_PATH to the full path of python.exe.',
+      };
     }
     return { ok: false, error: missingRuntimeError[language] || `No ${language} runtime was found on this machine.` };
   } finally {

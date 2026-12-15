@@ -117,3 +117,31 @@ test('the run route executes a stored code file and validates its request', asyn
   });
   assert.equal(missing.status, 400);
 });
+
+test('Windows Store Python stubs are detected and reported as not set up', async (t) => {
+  const { isStoreStub } = await import('../server/code-run.js');
+  assert.equal(isStoreStub('', 'Python was not found; run without arguments to install from the Microsoft Store, or disable this shortcut from Settings > Apps > Advanced app settings > App execution aliases.'), true);
+  assert.equal(isStoreStub('', 'Traceback (most recent call last):\nValueError: bad input'), false);
+
+  // Put only stub launchers on PATH so every candidate looks like the
+  // Windows Store alias: the runner must surface install guidance, not the
+  // stub's raw message.
+  const bin = await mkdtemp(join(tmpdir(), 'office-stub-'));
+  t.after(() => rm(bin, { recursive: true, force: true }));
+  const stub = '#!/bin/sh\necho "Python was not found; run without arguments to install from the Microsoft Store, or disable this shortcut from Settings > Apps > Advanced app settings > App execution aliases." >&2\nexit 9009\n';
+  await writeFile(join(bin, 'python3'), stub, { mode: 0o755 });
+  await writeFile(join(bin, 'python'), stub, { mode: 0o755 });
+  const previousPath = process.env.PATH;
+  const previousPython = process.env.PYTHON_PATH;
+  t.after(() => {
+    process.env.PATH = previousPath;
+    if (previousPython === undefined) delete process.env.PYTHON_PATH;
+    else process.env.PYTHON_PATH = previousPython;
+  });
+  process.env.PATH = bin;
+  delete process.env.PYTHON_PATH;
+  const result = await runCode({ language: 'python', source: 'print("hi")' });
+  assert.equal(result.ok, false);
+  assert.ok(result.error.includes('Microsoft Store'), 'the message explains the Store placeholder');
+  assert.ok(result.error.includes('python.org'), 'the message points at the installer');
+});

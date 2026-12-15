@@ -135,7 +135,11 @@ computer:
 - **Windows:** install Python 3 from [python.org](https://www.python.org/downloads/)
   and tick **Add python.exe to PATH** in the installer. The runner looks for
   `py` first, then `python` and `python3`, so a normal install works without
-  extra setup. Reopen your terminal after installing.
+  extra setup. Reopen your terminal after installing. Windows' built-in
+  `python`/`python3` names may be Microsoft Store placeholders ("Python was not
+  found; run without arguments to install from the Microsoft Store…", exit
+  code 9009) — the runner skips those and tells you Python is not installed
+  instead of showing that message.
 - **macOS / Linux:** Python 3 is usually already present as `python3` (on macOS
   it may prompt to install the command-line tools the first time). The runner
   looks for `python3`, then `python`.
