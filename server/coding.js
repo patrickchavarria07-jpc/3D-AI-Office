@@ -8,6 +8,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { field, geminiError, geminiJSON, describeAttachments } from './gemini-call.js';
 import { outputFileName, safeOutputExtension, saveOutput } from './output-files.js';
+import { describeSource, environmentProblem, probeWindow } from './code-run.js';
 
 const extensions = {
   javascript: 'js', js: 'js', node: 'js', jsx: 'jsx', typescript: 'ts', ts: 'ts', tsx: 'tsx',
@@ -109,6 +110,7 @@ export async function runCoding({
     'When the user asks for an app with a user interface, window, screen, GUI, or visual layout, build a real window instead of a text menu:',
     'for Python use tkinter (it ships with Python — do not use PyQt, PySide, pygame, or third-party libraries unless the user asks),',
     'start the app with a guarded call so the file can also be imported without opening the window, and put widgets, entry fields, and buttons in one complete .py file.',
+    'Tkinter rules: call geometry managers only with their own options — widget.pack(side=..., fill=..., expand=..., padx=..., pady=...) and widget.grid(row=..., column=..., sticky=..., padx=..., pady=...); edge methods are separate calls (frame.pack_propagate(False), frame.grid_propagate(False), and configure(width=..., height=...) in .pack()/.grid() or inside .configure()); never pass pack_propagate, grid_propagate, or configure to .pack().',
     'For a web app with a UI, return a complete index.html that works when opened on its own (inline CSS and JavaScript unless the user asks for separate files).',
     'For a plain script with no UI request, write the simplest console program that does the job.',
     'Return one JSON object with these keys:',
@@ -146,12 +148,54 @@ export async function runCoding({
         instruction: codeInstruction,
         input: { request: prompt, language: language || 'auto', attachments, previous, feedback },
       });
-      const files = buildFiles(raw, previousFiles, attachments);
+      let files = buildFiles(raw, previousFiles, attachments);
       if (!files.length) return { status: 422, error: 'The coding task returned no files. Add more detail to the request and retry.' };
-      const summary = field(raw.summary, 1200);
+      let summary = field(raw.summary, 1200);
       const notes = field(raw.notes, 1200);
       const primary = language || files[0].language || 'text';
       const previewLimit = 4000;
+
+      // ── Smoke-test window apps before handing them over ────────────────
+      // For a UI app (tkinter and friends) start the first generated file on
+      // this computer. If it crashes in its own code, send the error back to
+      // the model once for a repair and test the result again. A failure that
+      // belongs to this machine (missing Tk, no display) is noted instead of
+      // treated as a bug in the code.
+      let launchCheck = null;
+      let repaired = false;
+      if (signal?.aborted) return { status: 499, error: 'Cancelled.' };
+      // Only desktop-window apps can be smoke-tested here (web pages render
+      // in the drawer preview instead).
+      const mainFile = () => files.find((file) => describeSource(file.language || file.name.split('.').pop(), file.content).window);
+      const firstCheck = mainFile();
+      if (firstCheck) {
+        let probe = await probeWindow({ source: firstCheck.content });
+        if (!probe.ok && !environmentProblem(probe) && !signal?.aborted) {
+          repaired = true;
+          const fixRaw = await draft({
+            request, endpoint, apiKey, signal, maxTokens: 6000,
+            instruction: `${codeInstruction} A previous attempt was run and crashed. Fix the code so it starts cleanly. Return the complete corrected file(s).`,
+            input: {
+              request: prompt, language: primary,
+              attachments: [{ name: firstCheck.name, text: firstCheck.content.slice(0, 52000) }],
+              error: { message: probe.error, detail: probe.detail ?? '' },
+            },
+          });
+          const fixed = buildFiles(fixRaw, files, []);
+          if (fixed.length) {
+            files = fixed;
+            summary = field(fixRaw.summary, 1200) || summary;
+          }
+          const secondCheck = mainFile();
+          if (secondCheck) probe = await probeWindow({ source: secondCheck.content });
+        }
+        launchCheck = probe.ok
+          ? { ok: true, verified: true }
+          : environmentProblem(probe)
+            ? { ok: false, environment: true, error: probe.error }
+            : { ok: false, error: probe.error, ...(probe.detail ? { detail: probe.detail } : {}) };
+      }
+
       const stored = [];
       for (const file of files) {
         if (root && typeof file.content === 'string') {
@@ -174,6 +218,7 @@ export async function runCoding({
         status: 201,
         artifact: {
           kind: 'coding', mode: 'edit', summary, notes, language: primary, files: stored,
+          ...(launchCheck ? { launchCheck, ...(repaired ? { repaired: true } : {}) } : {}),
         },
       };
     }

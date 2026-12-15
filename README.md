@@ -138,9 +138,15 @@ does depends on what the code is:
 
 Ask for a UI in the task prompt (for example *"make a basic calculator in
 python with ui"*) and the coder bot builds a real window app (tkinter for
-Python, a self-contained `index.html` for the web) instead of a text menu. Run
-is always an explicit action you press — the bot does not execute code on its
-own.
+Python, a self-contained `index.html` for the web) instead of a text menu.
+Before a Python window app is handed to you, the coding backend starts it on
+your machine for a second or two (a window may flash briefly) and stops it:
+if the app's own code crashes, the error is sent back to the model once for a
+fix and the result is tested again. The result under **Code** records whether
+the window app was verified, repaired automatically, or could not be tested
+here (for example a Python install without Tk, or a machine with no display).
+Run is always an explicit action you press — the bot does not execute code on
+its own beyond that start-up check.
 
 **Where Python runs.** The interpreter is used on the computer that runs the
 local Vite server (the same machine as `npm run dev`) — nothing runs in the

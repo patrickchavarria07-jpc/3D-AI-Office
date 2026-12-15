@@ -317,6 +317,10 @@ function codeRunner(files, language) {
   output.hidden = true;
   const code = node('code', '');
   output.append(code);
+  const crash = node('pre', 'artifact-code');
+  crash.hidden = true;
+  const crashCode = node('code', '');
+  crash.append(crashCode);
 
   const preview = node('div', 'artifact-preview');
   preview.hidden = true;
@@ -357,8 +361,9 @@ function codeRunner(files, language) {
   }
 
   form.append(actions, runtime, status, hint);
-  if (mode === 'console') form.append(output);
-  else if (mode === 'page') form.append(preview);
+  if (mode === 'console') form.append(output, crash);
+  else if (mode === 'window') form.append(crash);
+  else form.append(preview);
 
   // When the panel opens, ask the server which interpreter it will use so a
   // missing or placeholder Python shows before the user presses Run.
@@ -413,7 +418,10 @@ function codeRunner(files, language) {
       }),
     });
     const result = await response.json();
-    if (!response.ok || !result.ok) throw new Error(result.error || 'The app could not open a window.');
+    if (!response.ok || !result.ok) {
+      const detail = result.detail && result.detail !== result.error ? result.detail : '';
+      throw Object.assign(new Error(result.error || 'The app could not open a window.'), { detail });
+    }
     status.textContent = result.running === false
       ? 'The app ran and closed right away (exit 0).'
       : 'The app is opening in its own window on this computer — check your taskbar for it.';
@@ -458,6 +466,8 @@ function codeRunner(files, language) {
     status.textContent = mode === 'window' ? 'Opening a window…' : 'Running…';
     hint.hidden = true;
     hint.textContent = '';
+    crash.hidden = true;
+    crashCode.textContent = '';
     if (mode === 'console') {
       output.hidden = true;
       code.textContent = '';
@@ -471,6 +481,10 @@ function codeRunner(files, language) {
       status.textContent = mode === 'window' ? 'The app could not open.' : 'The script reported an error.';
       hint.textContent = error.message;
       hint.hidden = false;
+      if (error.detail) {
+        crashCode.textContent = error.detail;
+        crash.hidden = false;
+      }
     } finally {
       run.disabled = false;
     }
@@ -480,10 +494,18 @@ function codeRunner(files, language) {
 }
 
 function codingContent(artifact, content) {
-  const { files = [], summary, notes, language } = artifact;
+  const { files = [], summary, notes, language, launchCheck, repaired } = artifact;
   content.append(node('h3', '', 'Code'));
   if (summary) content.append(node('p', '', summary));
   if (notes) content.append(node('p', 'task-meta', notes));
+  if (launchCheck?.ok) {
+    content.append(node('p', 'task-meta', `The window app was started on this computer and ran cleanly${repaired ? ' (after one automatic fix)' : ''}.`));
+  } else if (launchCheck?.environment) {
+    content.append(node('p', 'task-meta', `The window app was not tested here: ${launchCheck.error}`));
+  } else if (launchCheck && !launchCheck.ok) {
+    const warning = node('p', 'task-error', `The window app still crashes when started: ${launchCheck.error}`);
+    content.append(warning);
+  }
   for (const file of files) {
     const header = node('div', 'artifact-actions');
     header.append(node('strong', '', file.name), node('span', 'task-meta',
