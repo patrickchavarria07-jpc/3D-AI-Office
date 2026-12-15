@@ -6,6 +6,7 @@ export const roles = {
   Research: { icon: '⌕', color: '#72d8f5' },
   Testing: { icon: '✓', color: '#f5ba7d' },
   Design: { icon: '✦', color: '#efa7df' },
+  Writing: { icon: '✎', color: '#a4e8b4' },
 };
 
 export const statuses = {
@@ -17,12 +18,28 @@ export const statuses = {
 const storageKey = '3d-ai-office.agents.v3';
 const previousStorageKey = '3d-ai-office.agents.v2';
 const legacyStorageKey = '3d-ai-office.agents.v1';
+// A roster saved before the Writing role existed gets one Writing bot once,
+// so Writing tasks have someone to own them. The marker keeps a deliberately
+// removed Writing bot from coming back on the next reload.
+const writingMigrationKey = '3d-ai-office.agents.writing.v1';
 const defaultAgents = [
   { id: 'atlas', name: 'Atlas', role: 'Coding', task: 'Build the workspace API', status: 'Idle' },
   { id: 'iris', name: 'Iris', role: 'Research', task: 'Map user onboarding flows', status: 'Idle' },
   { id: 'vector', name: 'Vector', role: 'Testing', task: 'Verify the latest build', status: 'Idle' },
   { id: 'pixel', name: 'Pixel', role: 'Design', task: 'Refine the dashboard kit', status: 'Idle' },
+  { id: 'quill', name: 'Quill', role: 'Writing', task: 'Draft the launch letter', status: 'Idle' },
 ];
+
+function withWritingBot(agents) {
+  if (agents.some((agent) => agent.role === 'Writing')) return agents;
+  try {
+    if (localStorage.getItem(writingMigrationKey)) return agents;
+    localStorage.setItem(writingMigrationKey, '1');
+  } catch {
+    // Without storage the starter roster below already includes a writer.
+  }
+  return [...agents, { id: 'quill', name: 'Quill', role: 'Writing', task: '', persona: 'Writing', status: 'Idle' }];
+}
 
 function idleRoster(agents) {
   return agents.map((agent) => ({
@@ -46,10 +63,10 @@ export function loadAgents() {
     const stored = JSON.parse(current ?? previous ?? localStorage.getItem(legacyStorageKey));
     if (Array.isArray(stored) && (current !== null || stored.length) && stored.every(isStoredAgent) &&
       new Set(stored.map((agent) => agent.id)).size === stored.length) {
-      if (current !== null) return stored;
-      return (previous !== null ? stored : idleRoster(stored)).map(({ task, ...agent }) => ({
+      if (current !== null) return withWritingBot(stored);
+      return withWritingBot((previous !== null ? stored : idleRoster(stored)).map(({ task, ...agent }) => ({
         ...agent, task: '', legacyTask: task,
-      }));
+      })));
     }
   } catch {
     // Use the starter roster if storage is unavailable or contains invalid JSON.

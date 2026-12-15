@@ -23,6 +23,8 @@ test('resolveBackend maps built-in types to their backend', () => {
   assert.equal(resolveBackend({ type: 'qa' }).id, 'qa');
   assert.equal(resolveBackend({ type: 'coding' }).id, 'coding');
   assert.equal(resolveBackend({ type: 'testing' }).id, 'testing');
+  assert.equal(resolveBackend({ type: 'writing' }).id, 'writing');
+  assert.equal(resolveBackend({ type: 'images' }).id, 'images');
 });
 
 test('an explicit backend field wins over the type', () => {
@@ -36,14 +38,32 @@ test('custom tasks resolve through their role', () => {
   assert.equal(resolveBackend({ type: 'custom', role: 'Research' }).id, 'research');
   assert.equal(resolveBackend({ type: 'custom', role: 'Testing' }).id, 'testing');
   assert.equal(resolveBackend({ type: 'custom', role: 'Design' }).id, 'render');
+  assert.equal(resolveBackend({ type: 'custom', role: 'Writing' }).id, 'writing');
 });
 
-test('backendRunsOnServer is true only for server-backed systems', () => {
+test('writing and images backends are registered and mapped', () => {
+  assert.equal(backendForRole('Writing')?.id, 'writing');
+  assert.equal(resolveBackend({ type: 'writing' }).id, 'writing');
+  assert.equal(resolveBackend({ type: 'images' }).id, 'images');
+  const writing = backendChoices().find((choice) => choice.id === 'writing');
+  assert.deepEqual(writing.roles, ['Writing']);
+  assert.ok(writing.fields.includes('kind'));
+  assert.ok(writing.options.kind.includes('letter'));
+  const images = backendChoices().find((choice) => choice.id === 'images');
+  assert.ok(images.roles.includes('Design') && images.roles.includes('Research'));
+});
+
+test('every registered backend runs on the local server', () => {
+  // Coding, testing, and QA now do real work through the backends middleware,
+  // alongside research, writing, images, and the video renderer.
   assert.equal(backendRunsOnServer({ type: 'research' }), true);
   assert.equal(backendRunsOnServer({ type: 'render' }), true);
-  assert.equal(backendRunsOnServer({ type: 'coding' }), false);
-  assert.equal(backendRunsOnServer({ type: 'testing' }), false);
-  assert.equal(backendRunsOnServer({ type: 'qa' }), false);
+  assert.equal(backendRunsOnServer({ type: 'coding' }), true);
+  assert.equal(backendRunsOnServer({ type: 'testing' }), true);
+  assert.equal(backendRunsOnServer({ type: 'qa' }), true);
+  assert.equal(backendRunsOnServer({ type: 'writing' }), true);
+  assert.equal(backendRunsOnServer({ type: 'images' }), true);
+  assert.equal(backendRunsOnServer({ type: 'custom', role: 'Writing' }), true);
 });
 
 test('typeToBackend covers every built-in type', () => {

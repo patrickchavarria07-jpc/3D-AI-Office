@@ -37,7 +37,7 @@ npm run preview
 - Agents can pause to greet a coworker in the hallway and remember recent conversation partners. Their current activity appears in the roster. Changing an agent to Working or Needs Review sends it back to its desk.
 - The workroom holds eight desks and starts with four agents. Use **Add agent** to fill a vacant desk and randomly assign a personality unless you pick one. Agents from older rosters beyond the eight-desk limit stay available in chat and the roster as **Off floor**.
 
-The roster and statuses are saved in this browser. Existing rosters switch to Idle once when upgraded to the break room version. Custom task labels are preserved. Standard tasks and casual conversations are simulated locally.
+The roster and statuses are saved in this browser. Existing rosters switch to Idle once when upgraded to the break room version. Custom task labels are preserved. Casual conversations are simulated locally.
 
 ## Weekly History Shorts
 
@@ -76,12 +76,30 @@ The optional **Energetic Shorts narrator** sends the approved script to Gemini. 
 ## Plan tasks and the backend foundation
 
 The office runs tasks through a **backend registry** (`src/backends.js`). Each
-backend is an execution engine that declares the bot roles it serves, whether it
-runs on the local server, and the template fields it accepts. Research (Gemini)
-and the video renderer (FFmpeg) are server-backed today; coding, testing, and QA
-run as the in-office simulation until their backends are built — adding them
-later is a matter of registering a backend and a handler, not rewiring the
-task runner.
+backend is an execution engine that declares the bot roles it serves, the
+template fields it accepts (with fixed option lists where they apply), and
+whether it runs on the local server. Every backend below does real work on the
+local Vite server and returns a result you review, approve, or send back with
+change notes:
+
+| Backend | Bot role | What it produces |
+| --- | --- | --- |
+| **Research** | Research | Sourced Short briefs (history, UAP, listicle, comparison, timeline) |
+| **Writing** | Writing | Letters, emails, stories, articles, essays, poems, speeches, scripts, documents |
+| **Images** | Design, Research | Freely licensed Wikimedia Commons images, downloaded locally with credit and license |
+| **Coding** | Coding | Real code files (created, updated, or fixed — including attached source files) |
+| **Testing** | Testing | A test plan and concrete test cases |
+| **QA** | Testing | A code review with a verdict and severity-ranked findings |
+| **Video render** | Design | A 1080 × 1920 MP4 with FFmpeg and text-to-speech |
+
+A **Writing** bot (`Quill`) joins the starter crew so letters and stories have
+someone to own them. If you have an older saved roster, add a Writing agent with
+**+ Add agent** to run writing tasks.
+
+Adding a new kind of work is a matter of registering a backend in
+`src/backends.js` and a route handler in `server/backends.js` — the task runner
+dispatches every server backend through one generic path, so it needs no
+rewiring.
 
 **Plan with AI.** In **Tasks → New task**, type a prompt and press **Plan with
 AI**. The planner (a Gemini classifier at `/api/gemini/plan`) reads the prompt
@@ -89,7 +107,31 @@ and any attached files and proposes a task template — which backend should run
 it, the bot role, a title, a refined prompt, and backend-specific fields. The
 proposal is validated against a shared schema and shown in the dialog for
 confirmation before it is saved as a reusable preset. For example, "review what
-is wrong with my code" plans a **Coding** task.
+is wrong with my code" plans a **Coding** task, "write a letter to my landlord"
+plans a **Writing** task, and "find photos of lighthouses" plans an **Images**
+task.
+
+Server-task results appear in the review drawer with a preview and a download
+link: written pieces can be copied or downloaded, images preview in a grid with
+their credits, code files show a preview and a download for the full source, and
+test plans and reviews list their cases and findings. **Request changes** sends
+your notes back to the bot, which revises the same artifact (code edits keep the
+full source from the output file).
+
+**View and run code.** A Coding task's files stay as full source files in
+`.office-media/outputs`: open **Show full source** to read the whole file, use
+**Download** to save it, or open **Run** to execute it once on your machine and
+see what it prints. The runner supports Python (`python3`) and JavaScript
+(`node`), accepts optional stdin (so a calculator can take two numbers), and
+stops any script after a few seconds. It is an explicit action you press — the
+bot does not run code on its own. Set `PYTHON_PATH` if `python3` is elsewhere on
+your machine.
+
+**Attach files.** The New task dialog accepts attachments (up to 16 MB each),
+stored locally under `.office-media`. Attached text files are passed to the
+Writing and Coding backends so they can work from real inputs — for example, a
+source file to fix or a spec to write from. Server-task output files live in
+`.office-media/outputs`.
 
 The planner follows a **pipeline rule**: rendering depends on a researched
 brief. A prompt that asks to *find/source* content and *then* render — like
@@ -112,12 +154,6 @@ server work, releases the bot back to Idle, and marks the task **Cancelled** so
 it can be removed. This un-sticks a bot that was assigned to a task with nothing
 to do — a render task with no approved brief now fails fast with a clear message
 instead of leaving a bot idle on a stalled task.
-
-**Attach files.** The New task dialog accepts attachments (up to 16 MB each),
-stored locally under `.office-media`. Attached files appear in the task's
-review drawer and give a backend real inputs to work from — a source file for
-coding, a diff for QA, a spec for testing. This is the foundation the coding,
-testing, and QA backends will use.
 
 ## Gemini agent chat
 

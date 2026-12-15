@@ -5,17 +5,21 @@ import { groupTasks, newlyReviewable, queueSections } from './task-queue.js';
 import { taskRole } from './tasks.js';
 import { node, taskButton, taskChip } from './ui-elements.js';
 import { documentEditor, replayEditor, textEditor } from './brief-editor.js';
+import { resolveBackend } from './backends.js';
+import { artifactContent } from './artifact-view.js';
 
 const taskTypes = {
   research: 'Research', script: 'Script', render: 'Video render',
-  qa: 'QA', upload: 'Upload', coding: 'Coding', testing: 'Testing', custom: 'Custom',
+  qa: 'QA', upload: 'Upload', coding: 'Coding', testing: 'Testing',
+  writing: 'Writing', images: 'Images', custom: 'Custom',
 };
 
 function taskMetadata(task, agents) {
   const name = agents.find(({ id }) => id === task.assigneeId)?.name ??
     (task.assigneeId ? 'Removed agent' : 'Unassigned');
   const label = task.artifacts.workflow === 'uap' ? 'Official UAP footage' : task.artifacts.kind === 'history-batch' ? 'Weekly research' :
-    task.artifacts.kind === 'history-brief' ? 'Research brief' : taskTypes[task.type];
+    task.artifacts.kind === 'history-brief' ? 'Research brief' :
+      resolveBackend(task)?.label ?? taskTypes[task.type];
   const formatLabel = task.artifacts.format && task.artifacts.format !== 'standard' ?
     { listicle: 'Top 5 listicle', comparison: 'Comparison', timeline: 'Timeline' }[task.artifacts.format] : '';
   return [name, label, formatLabel, taskRole(task), task.artifacts.video && `${Math.round(task.artifacts.video.duration)} sec`]
@@ -376,6 +380,19 @@ export function createTaskWorkspace({ startTask, reviewTask, openVideo, findMore
     return taskButton('Cancel', () => cancelTask?.(task.id), 'secondary');
   }
 
+  function workingMessageFor(task) {
+    if (task.status !== 'in_progress') return '';
+    if (isVideoTask(task)) return 'Rendering locally…';
+    if (isHistoryTask(task)) return 'Checking sources and drafting…';
+    const backend = resolveBackend(task)?.id;
+    if (backend === 'writing') return 'Writing the draft…';
+    if (backend === 'images') return 'Searching and downloading images…';
+    if (backend === 'coding') return 'Writing the code…';
+    if (backend === 'testing') return 'Writing the test plan…';
+    if (backend === 'qa') return 'Reviewing the code…';
+    return `${Math.floor(task.progress)}%`;
+  }
+
   function createCard(task) {
     const card = node('li', 'queue-card');
     card.dataset.taskId = task.id;
@@ -383,21 +400,20 @@ export function createTaskWorkspace({ startTask, reviewTask, openVideo, findMore
     heading.append(node('strong', '', task.title), taskChip(task));
     card.append(heading, node('p', 'task-meta', taskMetadata(task, agentList)));
     if (task.status === 'in_progress') {
-      const label = node('p', 'task-progress', isHistoryTask(task) ? 'Checking sources and drafting…' :
-        isVideoTask(task) ? 'Rendering locally…' : `${Math.floor(task.progress)}%`);
+      const label = node('p', 'task-progress', workingMessageFor(task));
       progressLabels.set(task.id, label);
       card.append(label);
     }
     if (task.artifacts.error) card.append(node('p', 'queue-error', task.artifacts.error));
     const actions = node('div', 'queue-card-actions');
     const label = task.artifacts.video ? 'Preview' : task.artifacts.brief ? 'Review brief' :
-      task.status === 'needs_review' ? 'Review task' : 'Details';
+      task.artifacts.artifact ? 'Review result' : task.status === 'needs_review' ? 'Review task' : 'Details';
     const open = taskButton(label, () => openDrawer(task, open),
       task.status === 'needs_review' ? 'primary' : 'secondary');
     open.dataset.taskOpen = task.id;
     actions.append(open);
     if (task.artifacts.kind === 'history-brief' && task.status === 'done') actions.append(makeVideoButton(task));
-    if (task.status === 'queued' || (task.status === 'failed' && (isHistoryTask(task) || isVideoTask(task)))) {
+    if (task.status === 'queued' || task.status === 'failed') {
       actions.append(startButton(task));
     }
     if (task.status === 'in_progress' || task.status === 'queued') actions.append(cancelButton(task));
@@ -412,16 +428,15 @@ export function createTaskWorkspace({ startTask, reviewTask, openVideo, findMore
     if (!task) return closeDrawer();
     drawerTitle.textContent = task.title;
     drawerMeta.textContent = taskMetadata(task, agentList);
-    const workingMessage = task.status === 'in_progress' &&
-      (isVideoTask(task) ? 'Rendering locally…' : isHistoryTask(task) ? 'Checking sources and drafting…' : '');
+    const workingMessage = workingMessageFor(task);
     const editable = ['needs_review', 'done'].includes(task.status) && !busyVideo(task);
     const others = taskList.filter((item) => item.id !== task.id && item.artifacts.brief)
       .map((item) => item.artifacts.brief);
     const notes = task.artifacts.brief ? originalityNotes(task.artifacts.brief, others) : [];
     const notesKey = notes.map((note) => `${note.warn ? '!' : ''}${note.text}`).join('|');
     const approvals = recentApprovalCount(taskList);
-    const contentKey = [task.artifacts.brief, task.artifacts.video, task.description, task.artifacts.error,
-      workingMessage, editable, notesKey];
+    const contentKey = [task.artifacts.brief, task.artifacts.video, task.artifacts.artifact, task.description,
+      task.artifacts.error, workingMessage, editable, notesKey];
     if (contentKey.some((value, index) => value !== openedContent[index])) {
       openedContent = contentKey;
       const content = [];
@@ -430,9 +445,10 @@ export function createTaskWorkspace({ startTask, reviewTask, openVideo, findMore
       if (task.artifacts.brief) content.push(briefContent(task.artifacts.brief,
         editable && ((changes) => editBrief(task.id, changes)), notes));
       if (task.artifacts.video) content.push(videoContent(task.artifacts.video));
+      if (task.artifacts.artifact) content.push(artifactContent(task.artifacts.artifact));
       if (task.description) {
         const prompt = node('details', 'drawer-prompt');
-        prompt.open = !task.artifacts.brief && !task.artifacts.video;
+        prompt.open = !task.artifacts.brief && !task.artifacts.video && !task.artifacts.artifact;
         prompt.append(node('summary', '', 'Task prompt'), node('p', 'task-description', task.description));
         content.push(prompt);
       }
@@ -446,7 +462,7 @@ export function createTaskWorkspace({ startTask, reviewTask, openVideo, findMore
     }
     const key = JSON.stringify([task.status, readyToStart(task), busyVideo(task), canRemoveTask(task, taskList),
       editingFeedback, submittedFeedback, submissionMessage, Boolean(task.artifacts.error), Boolean(task.artifacts.brief),
-      approvals]);
+      Boolean(task.artifacts.artifact), task.artifacts.feedback ?? '', approvals]);
     if (key === actionsKey) return;
     actionsKey = key;
     const restoreActionFocus = drawerActions.contains(document.activeElement);
@@ -456,13 +472,14 @@ export function createTaskWorkspace({ startTask, reviewTask, openVideo, findMore
       if (!editingFeedback) {
         actions.append(taskButton('Approve', () => void submitReview(task, true), 'primary'));
         actions.append(taskButton('Request changes', () => {
-          if (task.artifacts.kind !== 'history-brief') return void submitReview(task, false);
+          const revises = task.artifacts.kind === 'history-brief' || Boolean(task.artifacts.artifact);
+          if (!revises) return void submitReview(task, false);
           editingFeedback = true;
           renderDrawer();
           drawerActions.querySelector('textarea').focus();
         }, 'secondary'));
       }
-    } else if (task.status === 'queued' || (task.status === 'failed' && (isHistoryTask(task) || isVideoTask(task)))) {
+    } else if (task.status === 'queued' || task.status === 'failed') {
       actions.append(startButton(task));
     }
     if (task.status === 'in_progress' || task.status === 'queued') actions.append(cancelButton(task));
@@ -497,7 +514,8 @@ export function createTaskWorkspace({ startTask, reviewTask, openVideo, findMore
 
   function feedbackForm(task) {
     const form = node('form', 'brief-revision');
-    const label = node('label', '', 'What should the researcher change?');
+    const label = node('label', '', task.artifacts.kind === 'history-brief' || !task.artifacts.artifact
+      ? 'What should the researcher change?' : 'What should change in the result?');
     const feedback = node('textarea', '');
     feedback.required = true;
     feedback.maxLength = 1000;
@@ -555,7 +573,9 @@ export function createTaskWorkspace({ startTask, reviewTask, openVideo, findMore
     updateTaskProgress(tasks) {
       for (const task of tasks) {
         const label = progressLabels.get(task.id);
-        if (label && !isHistoryTask(task) && !isVideoTask(task)) label.textContent = `${Math.floor(task.progress)}%`;
+        if (label && !isHistoryTask(task) && !isVideoTask(task) && !task.artifacts.artifact) {
+          label.textContent = `${Math.floor(task.progress)}%`;
+        }
       }
     },
     renderTasks(tasks, agents) {

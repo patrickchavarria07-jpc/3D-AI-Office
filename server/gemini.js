@@ -93,6 +93,7 @@ export function createGeminiMiddleware(initialKey = '', request = fetch) {
         });
         const runResearch = path === uapPath ? runUapResearch : runHistoryResearch;
         const { status, ...result } = await runResearch({ body, apiKey, endpoint, request: researchRequest });
+        if (result.error === 'Cancelled.') return;
         if (!controller.signal.aborted) return send(res, status, result);
       } catch {
         if (!controller.signal.aborted) return send(res, 502, { error: 'Research could not finish. Check your connection and retry.' });

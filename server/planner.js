@@ -25,16 +25,27 @@ function buildInstruction(backends) {
     'You only assign work to a backend that exists. Never invent a backend.',
     '',
     'Available backends (id — roles — template fields — what it does):',
-    ...backends.map((backend) =>
-      `- ${backend.id}: roles ${backend.roles.join('/')}; fields ${backend.fields.length ? backend.fields.join(', ') : 'none'}; ${backend.note}`),
+    ...backends.map((backend) => {
+      const fields = backend.fields.map((name) => {
+        const options = backend.options?.[name];
+        return Array.isArray(options) ? `${name} (${options.join('|')})` : name;
+      });
+      return `- ${backend.id}: roles ${backend.roles.join('/')}; fields ${fields.length ? fields.join(', ') : 'none'}; ${backend.note}`;
+    }),
     '',
     'Decide the backend from the intent of the prompt:',
-    '- Researching a topic, gathering sources, drafting a brief, or finding, sourcing, or looking for content -> research.',
+    '- Writing prose for its own sake — a letter, email, story, article, essay, poem, speech, script, or document — -> writing.',
+    '- Sourcing real pictures, photos, illustrations, or images to show or use -> images.',
+    '- Researching a topic, gathering sources, drafting a brief, or finding, sourcing, or looking for content for a Short/video -> research.',
     '- Rendering or producing a video -> render (set fields.narration to "kokoro", "energetic", "local", or "none").',
-    '- Writing, fixing, refactoring, or explaining code -> coding.',
+    '- Writing, fixing, refactoring, or explaining code -> coding (set fields.language when the prompt names one).',
     '- Running or writing tests -> testing.',
     '- Reviewing a change for correctness, bugs, or risk -> qa.',
     '- If the prompt is a general request with no clear backend, still pick the closest one.',
+    '',
+    'Writing vs research: a request to write a letter, email, story, article, essay, poem, speech, script, or document is',
+    'ALWAYS writing — research is only for a sourced video brief (sources, credits, visuals, and a Short/video). A request',
+    'for pictures/photos/illustrations/"images of X" with no video brief is images, not research.',
     '',
     'Pipeline rule: rendering depends on a researched brief. If the prompt asks to find, source,',
     'look for, or gather footage or content and then render or produce a final video, choose research.',
@@ -53,6 +64,13 @@ function buildInstruction(backends) {
     'for "Did you know?" facts, fun facts, trivia, or surprising facts. For every other',
     'research prompt — including ghost sightings, cryptids, or any subject — use "brief",',
     'which produces a structured brief written for the subject rather than a trivia fact.',
+    '',
+    'For writing, set fields.kind to the piece type (letter, email, story, article, essay, poem, speech,',
+    'script, or document; default document), fields.tone when the prompt implies one, and fields.length',
+    '("short", "medium", or "long"; default medium).',
+    '',
+    'For images, set fields.query to a concrete Wikimedia Commons search phrase (2–5 words, no quotes)',
+    'and fields.count (1–8, default 4).',
     '',
     'Return one JSON object with exactly these keys:',
     'title (a short title under 80 characters),',
