@@ -265,12 +265,33 @@ function codeRunner(files, language) {
   run.type = 'submit';
   const status = node('p', 'task-meta', '');
   status.setAttribute('role', 'status');
+  const runtime = node('p', 'task-meta', '');
+  runtime.setAttribute('role', 'status');
   const output = node('pre', 'artifact-code');
   output.hidden = true;
   const code = node('code', '');
   output.append(code);
   actions.append(run);
-  form.append(label, actions, status, output);
+  form.append(label, actions, runtime, status, output);
+  // When the panel opens, ask the server which interpreter it will use so a
+  // missing or placeholder Python shows before the user presses Run.
+  let checked = false;
+  panel.addEventListener('toggle', async () => {
+    if (!panel.open || checked) return;
+    checked = true;
+    if (runLanguage !== 'python') return;
+    try {
+      const response = await fetch('/api/backends/run');
+      if (!response.ok) return;
+      const info = await response.json();
+      runtime.textContent = info.python?.available
+        ? `Python ${info.python.version} is set up on this machine.`
+        : (info.pythonError || 'Python was not found on this machine.');
+      runtime.classList.toggle('task-error', !info.python?.available);
+    } catch {
+      // The status line is optional; Run still reports the real error.
+    }
+  });
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     run.disabled = true;

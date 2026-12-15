@@ -145,3 +145,22 @@ test('Windows Store Python stubs are detected and reported as not set up', async
   assert.ok(result.error.includes('Microsoft Store'), 'the message explains the Store placeholder');
   assert.ok(result.error.includes('python.org'), 'the message points at the installer');
 });
+
+test('the run check reports whether Python is available and its version', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'office-out-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const middleware = createBackendsMiddleware(root, { getApiKey: () => '' });
+  const server = createServer((req, res) => middleware(req, res, () => {
+    res.writeHead(404); res.end();
+  }));
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+
+  const response = await fetch(`${base}/api/backends/run`);
+  assert.equal(response.status, 200);
+  const info = await response.json();
+  assert.equal(info.python.available, true);
+  assert.match(info.python.version, /^3\.\d+\.\d+/);
+});

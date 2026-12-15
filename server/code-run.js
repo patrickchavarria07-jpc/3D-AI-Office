@@ -10,12 +10,51 @@
 // running `npm run dev`), never in the browser. Python is resolved from
 // PYTHON_PATH first (set in the shell or in .env.local), then from the usual
 // launcher names for the platform: `py` and `python` on Windows, `python3`
-// (then `python`) elsewhere.
+// (then `python`) elsewhere. On Windows the runner also looks in the standard
+// Python install folders, because a terminal started before Python was
+// installed (or an install that skipped "Add python.exe to PATH") leaves the
+// old PATH in the running server, and a Store-installed Python is behind a
+// WindowsApps alias Node cannot spawn directly.
 
 import { spawn } from 'node:child_process';
+import { existsSync, readdirSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+// Standard Windows locations for a python.org or Store-installed interpreter.
+// Order: the launcher-free `py` handles both, then per-user and all-users
+// python.org installs (newest version first), then the Store package folder.
+function windowsPythonCandidates() {
+  const programFiles = [process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter(Boolean);
+  const found = [];
+  const push = (path) => { if (path && existsSync(path)) found.push(path); };
+  const local = process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'Programs', 'Python') : '';
+  const versions = (dir) => {
+    try {
+      return readdirSync(dir).filter((name) => /^Python3\d+$/.test(name))
+        .sort((first, second) => Number(second.slice(7)) - Number(first.slice(7)));
+    } catch {
+      return [];
+    }
+  };
+  for (const name of versions(local)) push(join(local, name, 'python.exe'));
+  for (const base of programFiles) {
+    for (const name of versions(base)) push(join(base, name, 'python.exe'));
+  }
+  // Microsoft Store Python: a real package executable behind the alias.
+  if (process.env.LOCALAPPDATA) {
+    const packages = join(process.env.LOCALAPPDATA, 'Microsoft', 'WindowsApps');
+    try {
+      for (const entry of readdirSync(packages).filter((name) => /^PythonSoftwareFoundation\.Python\.3/.test(name)).sort().reverse()) {
+        push(join(packages, entry, 'python.exe'));
+      }
+    } catch {
+      // No Store Python installed.
+    }
+  }
+  return found;
+}
 
 // Commands to try, in order, for a language. Reading PYTHON_PATH at call time
 // lets .env.local and shell overrides apply after Vite starts.
@@ -23,8 +62,11 @@ export function runtimeCandidates(language) {
   if (language === 'python') {
     const candidates = [];
     if (process.env.PYTHON_PATH?.trim()) candidates.push(process.env.PYTHON_PATH.trim());
-    if (process.platform === 'win32') candidates.push('py', 'python', 'python3');
-    else candidates.push('python3', 'python');
+    if (process.platform === 'win32') {
+      candidates.push('py', 'python', 'python3', ...windowsPythonCandidates());
+    } else {
+      candidates.push('python3', 'python');
+    }
     return [...new Set(candidates)];
   }
   if (language === 'javascript') return [process.execPath];

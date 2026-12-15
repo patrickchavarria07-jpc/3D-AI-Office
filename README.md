@@ -143,6 +143,14 @@ computer:
 - **macOS / Linux:** Python 3 is usually already present as `python3` (on macOS
   it may prompt to install the command-line tools the first time). The runner
   looks for `python3`, then `python`.
+- **Python was installed after the server started:** the running server keeps
+  the PATH it had at launch, so restart `npm run dev` after installing Python.
+  On Windows the runner also checks the standard install folders
+  (`%LOCALAPPDATA%\Programs\Python\Python3*`, `C:\Program Files\Python3*`, and
+  the Microsoft Store package folder) even when they are not on PATH.
+- **Check the setup:** open the **Run** panel on a task — it shows
+  "Python 3.x.y is set up on this machine." (or the reason it cannot be found)
+  before you press Run.
 - **Custom location:** if Python is installed somewhere unusual, point
   `PYTHON_PATH` at the interpreter — either in your shell
   (`PYTHON_PATH="C:\Python312\python.exe" npm run dev`) or in a project-local

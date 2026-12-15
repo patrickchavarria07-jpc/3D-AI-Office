@@ -19,6 +19,7 @@ const prefix = '/api/backends';
 const filePrefix = `${prefix}/file/`;
 const runPath = `${prefix}/run`;
 const runLanguages = new Set(['python', 'javascript']);
+const pythonCheckScript = 'import sys; print(sys.version.split()[0])';
 const outputId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.[a-z0-9]{1,5}$/i;
 const localHost = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i;
 const localAddress = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
@@ -83,6 +84,16 @@ export function createBackendsMiddleware(root = resolve('.office-media/outputs')
     if (!localHost.test(host ?? '') || !localAddress.has(req.socket.remoteAddress) ||
       (req.method === 'POST' && origin !== `http${req.socket.encrypted ? 's' : ''}://${host}`)) {
       return json(res, 403, { error: 'Open the office from localhost to run server tasks.' });
+    }
+    if (path === runPath && req.method === 'GET') {
+      // Report which local interpreters are available so the Run panel can
+      // confirm the setup without executing any task code.
+      const python = await runCode({ language: 'python', source: pythonCheckScript, timeoutMs: 5000 });
+      const version = python.ok ? python.stdout.trim().split(/\s+/).pop() || '' : '';
+      return json(res, 200, {
+        python: { available: Boolean(version), version },
+        ...(python.error ? { pythonError: python.error } : {}),
+      });
     }
     if (path === runPath && req.method === 'POST') {
       // The user pressed Run in the review drawer: execute the code file once
