@@ -5,6 +5,7 @@ const crewLore = {
   iris: 'Iris started the Studio’s research library after turning a stack of scattered interview notes into a shared archive.',
   vector: 'Vector joined for the first demo and found three bugs before the audience arrived. The crew kept the checklist.',
   pixel: 'Pixel designed the Studio’s first demo board and turned Friday Show & Tell into a standing tradition.',
+  quill: 'Quill wrote the Studio’s first launch letter and still drafts every note that goes out the door.',
 };
 
 const roleLore = {
@@ -12,6 +13,7 @@ const roleLore = {
   Research: 'Tracks what visitors try and brings their feedback to the Studio’s research library.',
   Testing: 'Runs the demo checklist and finds rough edges before Friday Show & Tell.',
   Design: 'Sketches interfaces and pins new ideas to the Studio’s demo board.',
+  Writing: 'Writes letters, stories, and announcements, and keeps the Studio’s voice clear.',
 };
 
 export function backgroundFor(agent) {
@@ -326,6 +328,82 @@ export const personalities = {
       lunch: ['Hi! Taking a lunch break soon?', 'Definitely. I need to look at something besides this screen.'],
       afternoon: ['Hey. What’s your afternoon looking like?', 'A little cleanup, then some time to try ideas.'],
       board: ['Hi. See anything you like on the board?', 'Yes. Somebody pinned up a great rough sketch.'],
+    },
+  },
+  Writing: {
+    label: 'Thoughtful and expressive',
+    routine: { firstBreak: 3.1, deskTime: 9, preferences: ['books', 'magazine', 'lounge', 'board'] },
+    schedule: {
+      morning: ['books', 'board', 'coffee'],
+      midday: ['magazine', 'lounge', 'chat'],
+      afternoon: ['window', 'gallery', 'books', 'walk'],
+    },
+    remarks: {
+      desk: 'The right word is hiding in this draft somewhere.',
+      books: 'A good sentence deserves a second read.',
+      magazine: 'The opening line is doing all the work here.',
+      lounge: 'Quiet corner, loud ideas. Perfect.',
+      board: 'Someone wrote a note that needs answering.',
+      gallery: 'That caption belongs in a museum.',
+      window: 'The sky looks like an unfinished paragraph.',
+      coffee: 'One more cup and the draft will click.',
+    },
+    voice: 'Thoughtful, vivid, and clear. Reaches for the precise image and trims what is not needed.',
+    workLines: [
+      'Finding the right opening line. Almost there.',
+      'Tightening a paragraph that ran long.',
+      'Reading it back aloud. It flows better now.',
+      'The draft is taking shape. One more pass.',
+    ],
+    syncOpen: [
+      'Morning, all. Let’s swap notes. {next}, what are you working on?',
+      'Quick sync. {next}, you go first.',
+      'Hello, everyone. {next}, tell us what’s new.',
+    ],
+    sync: [
+      'Working on a draft — getting the opening right.',
+      'Editing a piece for clarity. Cutting the filler.',
+      'Doing a read-through. It’s nearly there.',
+      'Thanks, {prev}. I’ll fold that detail into the next draft.',
+      'Two letters out the door this morning. {next}, over to you.',
+      'Rewriting one section in plain language. Much better.',
+      'Checking facts in the copy against the research notes.',
+      'Almost done with this story. {next}?',
+    ],
+    syncReact: [
+      '{target}, I could write that up if it helps.',
+      'Ooh, {target}, that would make a great short story.',
+      '{target}, send me the details and I’ll draft something.',
+      'Nice, {target}. I can tighten the wording on that.',
+    ],
+    syncReply: [
+      'That would be great, {target}. Thank you.',
+      'Yes, please, {target}. I’ll follow up.',
+      'Thanks, {target}. I’ll take a look after this.',
+    ],
+    syncClose: [
+      'Thanks, {all}. Back to the draft.',
+      'Great round. {all}, my door is open if you need a hand with wording.',
+      'That’s everyone. Thanks, {all}.',
+    ],
+    complete: [
+      'Done. I think it reads well.',
+      'Finished. The draft is ready to read.',
+      'Complete. I trimmed it down to exactly what it needed.',
+    ],
+    chatter: {
+      day: ['Hello. How’s the writing going today?', 'Well. One paragraph is finally cooperating.'],
+      demo: ['Hi. Have you seen the copy for Show & Tell?', 'Yes. I tightened the intro this morning.'],
+      notes: ['Hey. Did you read the latest draft?', 'I did. A couple of lines really land.'],
+      break: ['Hi. Stepping away from the page for a minute?', 'Yes. I needed a fresh look at a sentence.'],
+      inbox: ['Hello. Any letters waiting in your inbox?', 'One. I’m drafting a reply now.'],
+      handoff: ['Hi. Did the handoff notes make sense?', 'Yes. I’ll turn them into a short brief.'],
+      meeting: ['Hey. Anything worth writing down from the meeting?', 'A few good phrases. I jotted them down.'],
+      desk: ['Hello. Is that a good spot to write?', 'It is. Quiet enough to finish a draft.'],
+      feedback: ['Hi. What did people say about the last piece?', 'They liked it. One line needs a tweak.'],
+      lunch: ['Hey. Breaking for lunch soon?', 'After this paragraph. I’m on a roll.'],
+      afternoon: ['Hi. What’s on the page this afternoon?', 'A story draft. It’s going somewhere good.'],
+      board: ['Hey. Did you see the note on the studio board?', 'Yes. It has a lovely turn of phrase.'],
     },
   },
 };

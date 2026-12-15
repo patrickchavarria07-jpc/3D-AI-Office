@@ -63,7 +63,11 @@ export function createUI({ tasks, selectAgent, setStatus, addAgent, editAgent, r
   }
 
   function applyTemplate(template) {
-    taskForm.elements.type.value = template.backend;
+    // A planner could name a backend that is not in the select; keep the
+    // current choice and surface the mismatch instead of silently dropping it.
+    if ([...taskForm.elements.type.options].some((item) => item.value === template.backend)) {
+      taskForm.elements.type.value = template.backend;
+    }
     taskForm.elements.role.value = template.role;
     taskForm.elements.title.value = template.title;
     taskForm.elements.description.value = template.description;
@@ -147,8 +151,18 @@ export function createUI({ tasks, selectAgent, setStatus, addAgent, editAgent, r
     customTaskNote.hidden = history;
     removePresetButton.hidden = !selectedTaskPreset();
     taskForm.elements.role.disabled = history;
+    const backendInfo = backendChoices().find((backend) => backend.id === value);
+    const preset = selectedTaskPreset();
     if (history) taskForm.elements.role.value = 'Research';
-    else if (Object.hasOwn(taskTypes, value) && taskTypes[value].role) taskForm.elements.role.value = taskTypes[value].role;
+    else if (preset?.role) taskForm.elements.role.value = preset.role;
+    else if (backendInfo?.roles?.length) {
+      // Keep the role the planner chose when the backend serves it; otherwise
+      // fall back to the backend's first role.
+      if (!backendInfo.roles.includes(taskForm.elements.role.value)) {
+        taskForm.elements.role.value = backendInfo.roles[0];
+      }
+    } else if (taskTypes[value]?.role) taskForm.elements.role.value = taskTypes[value].role;
+    else if (value === 'custom') taskForm.elements.role.value = taskForm.elements.role.value || 'Coding';
     // Cadence nudge: steady, varied uploads are what YouTube's policies reward
     // over mass-produced batches, so the dialog says so before you queue more.
     if (history) {
@@ -178,7 +192,6 @@ export function createUI({ tasks, selectAgent, setStatus, addAgent, editAgent, r
     } else if (preset) {
       taskForm.elements.title.value = preset.title;
       taskForm.elements.description.value = preset.description;
-      taskForm.elements.role.value = preset.role;
     }
     plannedFields = {};
     updateTaskForm();
@@ -224,11 +237,11 @@ export function createUI({ tasks, selectAgent, setStatus, addAgent, editAgent, r
     }
     const preset = selectedTaskPreset();
     if (preset) {
-      values.type = Object.hasOwn(taskTypes, preset.backend) ? preset.backend : 'custom';
+      values.type = taskTypes[preset.backend] ? preset.backend : 'custom';
       values.role = preset.role;
       values.backend = preset.backend ?? '';
       values.fields = preset.fields ?? {};
-    } else if (Object.hasOwn(taskTypes, values.type) && values.type !== 'custom') {
+    } else if (taskTypes[values.type] && values.type !== 'custom') {
       values.backend = values.type;
       values.fields = plannedFields;
     }

@@ -23,9 +23,9 @@ const chat = createChatUI();
 let agents = loadAgents();
 const tasks = loadTasks();
 const taskRuns = new Map();
-// A task runs on the local server when its backend is a server-backed system
-// (research, render). Coding, testing, and QA run as the in-office simulation
-// until their backends are built.
+// Every registered backend (research, writing, images, coding, testing, qa,
+// render) runs on the local server: the task runner dispatches through the
+// registry instead of hardcoding backend branches.
 const runsOnServer = (task) => backendRunsOnServer(task);
 let previousMinute;
 const syncScheduler = createSyncScheduler();
@@ -96,8 +96,11 @@ function startTask(task) {
   if (!agent || !assignTask(task.id, agent.id, tasks, agents)) return;
   if (runsOnServer(task)) {
     delete task.artifacts.error;
+    // Dispatch by backend id so a newly registered server backend runs
+    // through the generic runner without touching the task runner.
     if (backend?.id === 'research') void runResearch(task);
     else if (backend?.id === 'render' && task.parentId) void runVideo(task);
+    else if (backend?.id) void runBackend(task, backend.id);
   }
 }
 
@@ -258,12 +261,14 @@ const ui = createUI({
   },
   reviewTask(id, approved, feedback) {
     const task = getTask(tasks, id);
+    const revises = task?.artifacts.kind === 'history-brief' || Boolean(task?.artifacts.artifact);
     if (task?.artifacts.kind === 'history-brief' && !approved && !feedback?.trim()) return false;
+    if (revises && !approved && !feedback?.trim()) return false;
     if (!reviewTask(id, approved, tasks, agents)) return false;
     // Approval timestamps drive the cadence nudge: steady, varied uploads are
     // what YouTube's policies reward over mass-produced batches.
     if (approved && task.artifacts.kind === 'history-brief') task.artifacts.approvedAt = Date.now();
-    if (task.artifacts.kind === 'history-brief' && !approved) {
+    if (revises && !approved) {
       task.artifacts.feedback = feedback.trim();
       startTask(task);
     }
@@ -512,6 +517,61 @@ async function runResearch(task) {
       artifacts: { ...task.artifacts, error: error instanceof SyntaxError
         ? 'Research needs the local Vite server. Open the office with npm run dev or npm run preview.'
         : error.message || 'Research failed. Try again.' },
+    });
+    saveTaskChanges();
+  } finally {
+    if (taskRuns.get(task.id) === controller) taskRuns.delete(task.id);
+  }
+}
+
+// Generic runner for the server-backed task backends (writing, images, coding,
+// testing, qa). Sends the task prompt, planned fields, attachments, and any
+// previous artifact with revision notes, then stores the returned artifact for
+// review. Registering a new server backend needs no change here.
+async function runBackend(task, backendId) {
+  const controller = new AbortController();
+  taskRuns.set(task.id, controller);
+  const { feedback, artifact } = task.artifacts;
+  const attachments = (task.attachments ?? []).map(({ name, ref, type, size }) => ({ name, ref, type, size }));
+  try {
+    const response = await fetch(`/api/backends/${encodeURIComponent(backendId)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...(task.fields ?? {}),
+        prompt: task.description || task.title,
+        attachments,
+        ...(feedback && artifact ? { previous: artifact, feedback } : {}),
+      }),
+      signal: controller.signal,
+    });
+    const result = await response.json();
+    if (controller.signal.aborted) return;
+    if (!response.ok) throw new Error(result.error);
+    if (!result.artifact) throw new Error('The task finished without producing a result.');
+    const agent = agents.find((agent) => agent.task === task.id);
+    if (agent) {
+      agent.task = '';
+      agent.status = 'Idle';
+    }
+    updateTask(tasks, task.id, {
+      status: 'needs_review', progress: 100,
+      artifacts: { ...task.artifacts, artifact: result.artifact, feedback: undefined, error: undefined },
+    });
+    announceCompletion(task);
+    saveTaskChanges();
+  } catch (error) {
+    if (controller.signal.aborted) return;
+    const agent = agents.find((agent) => agent.task === task.id);
+    if (agent) releaseAssignment(task, agent);
+    updateTask(tasks, task.id, {
+      status: 'failed', assigneeId: null, progress: 0,
+      artifacts: {
+        ...task.artifacts,
+        error: error instanceof SyntaxError
+          ? 'This task needs the local Vite server. Open the office with npm run dev or npm run preview.'
+          : error.message || 'The task failed. Try again.',
+      },
     });
     saveTaskChanges();
   } finally {

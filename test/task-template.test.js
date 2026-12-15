@@ -80,6 +80,23 @@ test('templateToPreset matches the saved preset shape', () => {
   assert.deepEqual(preset, { id: 'abc', title: 'T', description: 'D', role: 'Coding', backend: 'coding', fields: {} });
 });
 
+test('declared options keep only listed values and drop the rest', () => {
+  const { ok, template } = validateTaskTemplate({
+    title: 'Write a letter', description: 'Draft a warm letter.', backend: 'writing', role: 'Writing',
+    fields: { kind: 'Letter', tone: 'sarcastic', length: 'long', extra: 'ignored' },
+  });
+  assert.equal(ok, true);
+  assert.deepEqual(template.fields, { kind: 'letter', length: 'long' });
+});
+
+test('a writing template rejects a non-writing role', () => {
+  const { ok, errors } = validateTaskTemplate({
+    title: 'T', description: 'D', backend: 'writing', role: 'Coding',
+  });
+  assert.equal(ok, false);
+  assert.ok(errors.some((message) => message.includes('Role')));
+});
+
 test('emptyTemplate seeds the prompt', () => {
   assert.equal(emptyTemplate('do something').description, 'do something');
   assert.deepEqual(emptyTemplate('do something').fields, {});

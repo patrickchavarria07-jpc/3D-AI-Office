@@ -59,10 +59,19 @@ export function validateTaskTemplate(input) {
   const fields = {};
   const rawFields = source.fields && typeof source.fields === 'object' ? source.fields : {};
   const allowed = backendInfo?.fields ?? [];
+  const options = backendInfo?.options ?? {};
   for (const key of allowed) {
     const value = rawFields[key];
     if (value === undefined || value === null || value === '') continue;
-    fields[key] = typeof value === 'string' ? value.trim().slice(0, 160) : value;
+    const cleaned = typeof value === 'string' ? value.trim().slice(0, 160) : value;
+    // A declared field with a fixed option list keeps only listed values, so
+    // an arbitrary planner value cannot steer a backend outside its contract.
+    if (Array.isArray(options[key])) {
+      const match = options[key].find((option) => option.toLowerCase() === String(cleaned).toLowerCase());
+      if (match) fields[key] = match;
+      continue;
+    }
+    fields[key] = cleaned;
   }
 
   const template = { title, description, backend, role, fields, confidence, note };

@@ -35,6 +35,12 @@ README.md                  Setup and usage
 server/
   gemini.js                Local settings, chat, research, and planner endpoints
   planner.js               Prompt -> validated task template (Gemini classifier)
+  gemini-call.js           Shared Gemini JSON call for the task backends
+  backends.js              Backend middleware (/api/backends) and output serving
+  writing.js               Writing backend (letters, stories, articles, …)
+  images.js                Images backend (licensed Commons search + download)
+  coding.js                Coding, Testing, and QA backends
+  output-files.js          Stored output files for server backends
   history-research.js      Research backend (history workflow)
   uap-research.js          Research backend (UAP workflow)
   shorts-render.js         Video render backend (FFmpeg)
@@ -59,6 +65,14 @@ prompt and any attached files and returns a validated task template
 fields. The New task dialog shows the proposal for confirmation before saving
 it as a reusable preset. Attachments (`server/attachments.js`,
 `/api/attachments`) let a task carry real inputs for code, test, and QA work.
+
+Server backends share one execution path: the task runner posts a task's
+prompt, planned fields, attachment references, and (on a revision) the previous
+artifact with the reviewer's notes to `/api/backends/:backend`, and stores the
+returned artifact for review. Writing (`server/writing.js`), images
+(`server/images.js`), coding, testing, and QA (`server/coding.js`) join
+research and render as real server-backed engines; their output files are
+served from `/api/backends/file/:id`.
 
 Automation and scheduling build on this registry: running a registered backend
 handler on a schedule is a future step that needs no new task model.

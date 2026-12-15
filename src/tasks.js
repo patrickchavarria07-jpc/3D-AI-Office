@@ -1,4 +1,4 @@
-import { backendForRole, isBackendId, typeToBackend } from './backends.js';
+import { backendForRole, isBackendId, isRoleName, typeToBackend } from './backends.js';
 
 export const taskTypes = {
   research: { role: 'Research' },
@@ -8,11 +8,17 @@ export const taskTypes = {
   upload: { role: 'Coding' },
   coding: { role: 'Coding' },
   testing: { role: 'Testing' },
+  writing: { role: 'Writing' },
+  images: { role: 'Design' },
   custom: {},
 };
 
+// The role of the bot that owns a task. A stored role wins (the planner may
+// pick a role a multi-role backend serves); otherwise the built-in type maps
+// to its default role.
 export function taskRole(task) {
-  return task.type === 'custom' ? task.role : taskTypes[task.type]?.role;
+  if (task?.role && isRoleName(task.role)) return task.role;
+  return taskTypes[task.type]?.role;
 }
 
 export const taskStatuses = {
@@ -69,7 +75,7 @@ export function createTask({ type, title, description = '', parentId = null, rol
       byte.toString(16).padStart(2, '0')).join('');
   return {
     id, type, title: title.trim(), description: description.trim(), parentId,
-    ...(type === 'custom' ? { role } : {}),
+    ...(isRoleName(role) ? { role } : {}),
     backend: isBackendId(backend) ? backend :
       (typeToBackend[type] ?? (role ? backendForRole(role)?.id ?? '' : '')),
     fields: fields && typeof fields === 'object' && !Array.isArray(fields) ? { ...fields } : {},
@@ -94,7 +100,8 @@ function isStoredTask(task) {
   return typeof task?.id === 'string' && task.id.length > 0 &&
     typeof task.title === 'string' && typeof task.description === 'string' &&
     Object.hasOwn(taskTypes, task.type) && Object.hasOwn(taskStatuses, task.status) &&
-    (task.type !== 'custom' || Object.values(taskTypes).some((type) => type.role && type.role === task.role)) &&
+    (task.role === undefined || isRoleName(task.role)) &&
+    (task.type !== 'custom' || isRoleName(task.role)) &&
     (task.backend === '' || isBackendId(task.backend)) &&
     (task.fields === undefined || (task.fields && typeof task.fields === 'object' && !Array.isArray(task.fields))) &&
     (task.attachments === undefined ||
