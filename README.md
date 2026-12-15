@@ -121,11 +121,37 @@ full source from the output file).
 **View and run code.** A Coding task's files stay as full source files in
 `.office-media/outputs`: open **Show full source** to read the whole file, use
 **Download** to save it, or open **Run** to execute it once on your machine and
-see what it prints. The runner supports Python (`python3`) and JavaScript
-(`node`), accepts optional stdin (so a calculator can take two numbers), and
-stops any script after a few seconds. It is an explicit action you press — the
-bot does not run code on its own. Set `PYTHON_PATH` if `python3` is elsewhere on
-your machine.
+see what it prints. The runner supports Python and JavaScript, accepts optional
+stdin (so a calculator can take two numbers), and stops any script after about
+eight seconds. It is an explicit action you press — the bot does not run code on
+its own.
+
+**Where Python runs.** The interpreter is used on the computer that runs the
+local Vite server (the same machine as `npm run dev`) — nothing runs in the
+browser or in the cloud. JavaScript always runs under the Node binary already
+serving the app, so it needs no setup. Python needs Python 3 installed on that
+computer:
+
+- **Windows:** install Python 3 from [python.org](https://www.python.org/downloads/)
+  and tick **Add python.exe to PATH** in the installer. The runner looks for
+  `py` first, then `python` and `python3`, so a normal install works without
+  extra setup. Reopen your terminal after installing.
+- **macOS / Linux:** Python 3 is usually already present as `python3` (on macOS
+  it may prompt to install the command-line tools the first time). The runner
+  looks for `python3`, then `python`.
+- **Custom location:** if Python is installed somewhere unusual, point
+  `PYTHON_PATH` at the interpreter — either in your shell
+  (`PYTHON_PATH="C:\Python312\python.exe" npm run dev`) or in a project-local
+  `.env.local` file, which the Vite server reads on start:
+
+  ```sh
+  # .env.local
+  PYTHON_PATH=C:\Python312\python.exe
+  ```
+
+  `.env.local` can also hold `FFMPEG_PATH` and `KOKORO_MODEL_DIR`. The shell
+  environment wins over `.env.local` when both are set. If Python cannot be
+  found at all, **Run** reports which path it tried so you can fix it.
 
 **Attach files.** The New task dialog accepts attachments (up to 16 MB each),
 stored locally under `.office-media`. Attached text files are passed to the

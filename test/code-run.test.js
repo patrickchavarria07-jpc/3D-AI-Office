@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { canRun, runCode } from '../server/code-run.js';
+import { canRun, runCode, runtimeCandidates } from '../server/code-run.js';
 import { createBackendsMiddleware } from '../server/backends.js';
 
 test('runCode runs Python and JavaScript and returns their output', async () => {
@@ -24,6 +24,36 @@ test('runCode runs Python and JavaScript and returns their output', async () => 
   const input = await runCode({ language: 'python', source: 'x = input("> ")\nprint(x.upper())\n', input: 'hello\n' });
   assert.equal(input.ok, true);
   assert.ok(input.stdout.includes('HELLO'), 'the script reads its stdin');
+});
+
+test('runtimeCandidates prefers PYTHON_PATH and falls back to platform defaults', () => {
+  const previous = process.env.PYTHON_PATH;
+  try {
+    delete process.env.PYTHON_PATH;
+    const defaults = runtimeCandidates('python');
+    assert.ok(defaults.includes(process.platform === 'win32' ? 'py' : 'python3'));
+    process.env.PYTHON_PATH = ' /opt/py/bin/python3 ';
+    assert.equal(runtimeCandidates('python')[0], '/opt/py/bin/python3');
+    // JavaScript always runs under the Node binary serving the app.
+    assert.deepEqual(runtimeCandidates('javascript'), [process.execPath]);
+    assert.deepEqual(runtimeCandidates('cobol'), []);
+  } finally {
+    if (previous === undefined) delete process.env.PYTHON_PATH;
+    else process.env.PYTHON_PATH = previous;
+  }
+});
+
+test('a PYTHON_PATH that does not exist falls back to the default interpreter', async () => {
+  const previous = process.env.PYTHON_PATH;
+  try {
+    process.env.PYTHON_PATH = '/nonexistent/python-does-not-exist';
+    const result = await runCode({ language: 'python', source: 'print("fallback works")\n' });
+    assert.equal(result.ok, true);
+    assert.equal(result.stdout.trim(), 'fallback works');
+  } finally {
+    if (previous === undefined) delete process.env.PYTHON_PATH;
+    else process.env.PYTHON_PATH = previous;
+  }
 });
 
 test('runCode reports a non-zero exit and stderr from a broken script', async () => {
