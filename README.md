@@ -120,11 +120,27 @@ full source from the output file).
 
 **View and run code.** A Coding task's files stay as full source files in
 `.office-media/outputs`: open **Show full source** to read the whole file, use
-**Download** to save it, or open **Run** to execute it once on your machine and
-see what it prints. The runner supports Python and JavaScript, accepts optional
-stdin (so a calculator can take two numbers), and stops any script after about
-eight seconds. It is an explicit action you press — the bot does not run code on
-its own.
+**Download** to save it, or open **Run** to try it on your machine. What **Run**
+does depends on what the code is:
+
+- **Console scripts** (Python/JavaScript that print) execute in the terminal
+  view and show what they print. When the script calls `input(...)`, the panel
+  shows one labelled box per prompt (or a plain stdin box when no prompt is
+  found), and stops any script after about eight seconds.
+- **Apps with a user interface** — Python `tkinter`/`PyQt`/`Pygame`/`turtle`
+  windows — open in their own window on the computer running `npm run dev`.
+  The window stays open until you close it; an immediate crash (for example a
+  missing toolkit) is reported under the Run button.
+- **Web apps** — an `index.html` (or a JavaScript file that touches the DOM) —
+  render live in a sandboxed preview frame inside the review drawer. Sibling
+  `.css`/`.js` files are inlined into the preview; the code runs sandboxed and
+  cannot access the office.
+
+Ask for a UI in the task prompt (for example *"make a basic calculator in
+python with ui"*) and the coder bot builds a real window app (tkinter for
+Python, a self-contained `index.html` for the web) instead of a text menu. Run
+is always an explicit action you press — the bot does not execute code on its
+own.
 
 **Where Python runs.** The interpreter is used on the computer that runs the
 local Vite server (the same machine as `npm run dev`) — nothing runs in the
