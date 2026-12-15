@@ -7,10 +7,10 @@ test('inputHint explains an empty stdin EOFError using the prompts in the source
   const stdout = 'Select operation:\n1. Add\nEnter choice(1/2/3/4): \n';
   const stderr = 'Traceback (most recent call last):\n  File "main.py", line 23, in calculator\nEOFError: EOF when reading a line\n';
   const hint = inputHint(source, stdout, stderr);
-  assert.match(hint, /Input box above was empty/);
+  assert.match(hint, /no input was typed/);
   assert.match(hint, /Enter choice\(1\/2\/3\/4\)/);
   assert.match(hint, /3 answers/);
-  assert.match(hint, /one per line/);
+  assert.match(hint, /one answer per prompt/);
 });
 
 test('inputHint stays quiet for other failures and reports single-input scripts differently', () => {

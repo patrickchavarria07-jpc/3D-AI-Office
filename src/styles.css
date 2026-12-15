@@ -403,3 +403,7 @@ button:disabled { opacity: 0.65; cursor: default; }
 .finding-severity[data-severity="high"] { background: #4a2a2e; color: #ffc2c2; }
 .finding-severity[data-severity="medium"] { background: #4a3a22; color: #ffdca6; }
 .finding-severity[data-severity="low"] { background: #26402f; color: #bfe9c6; }
+.artifact-inputs { display: grid; gap: 6px; }
+.artifact-inputs label { display: grid; gap: 3px; font-size: .8125rem; }
+.artifact-preview { margin-top: 8px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #fff; }
+.artifact-frame { display: block; width: 100%; height: 320px; border: 0; background: #fff; }

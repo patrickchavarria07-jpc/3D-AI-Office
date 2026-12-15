@@ -3,6 +3,7 @@
 // safe DOM nodes (never innerHTML) and links to its saved output file.
 
 import { node, taskButton } from './ui-elements.js';
+import { buildPreviewPage, describeSource, inputPrompts, runtimeFor } from './code-kind.js';
 
 function fileUrl(file) {
   return file?.id ? `/api/backends/file/${encodeURIComponent(file.id)}` : '';
@@ -242,11 +243,6 @@ function imagesContent(artifact, content) {
 
 const actionLabels = { created: 'new', updated: 'updated', unchanged: 'unchanged' };
 
-// Artifacts carry short language codes (py, js); the runner uses runtime names.
-const runtimeFor = (code) => ({
-  py: 'python', python: 'python', js: 'javascript', javascript: 'javascript', mjs: 'javascript',
-}[String(code ?? '').toLowerCase()] ?? '');
-
 // Explain the most common Run failure: the script asked for input the user did
 // not type, so the first input()/readline() hit end-of-file. Returns a hint
 // string when the output looks like that, otherwise an empty string.
@@ -255,53 +251,122 @@ export function inputHint(source, stdout, stderr) {
   const trimmed = (stdout || '').trim();
   const lastLine = trimmed ? trimmed.split(/\n/).pop().trim() : '';
   const asked = /[:?]$/.test(lastLine) ? ` for “${lastLine}”` : '';
-  const prompts = [...(source || '').matchAll(/\binput\s*\(\s*(?:f?["']([^"'\n]*)["'])?/g)]
-    .map((match) => (match[1] || '').trim())
-    .filter(Boolean);
+  const prompts = inputPrompts(source).filter(Boolean);
   const count = prompts.length;
   const list = count ? `: ${prompts.map((prompt) => `“${prompt}”`).join(', ')}` : '';
   const asks = count
     ? ` The script asks for ${count === 1 ? 'input' : `${count} answers`}${list}.`
     : '';
   const example = count <= 1 ? '' : ' (e.g. `1`, `2`, `3` on separate lines for a calculator)';
-  return `The script was waiting for input${asked}, but the Input box above was empty, so it stopped at end-of-file.${asks} Type the answers${example} in the Input box, one per line, then press Run again.`;
+  return `The script was waiting for input${asked}, but no input was typed, so it stopped at end-of-file.${asks} Fill in the inputs above${example}, one answer per prompt, then press Run again.`;
+}
+
+// Full text of a stored code file (the task artifact only carries a bounded
+// preview). Falls back to the preview when the file cannot be loaded.
+async function fullSource(file, fallback = '') {
+  const url = fileUrl(file);
+  if (!url) return fallback;
+  try {
+    const response = await fetch(url);
+    if (!response.ok) return fallback;
+    return await response.text();
+  } catch {
+    return fallback;
+  }
 }
 
 function codeRunner(files, language) {
-  const runnable = files.filter((file) => runtimeFor(file.language || language));
-  if (!runnable.length) return null;
-  const target = runnable[0];
-  const runLanguage = runtimeFor(target.language || language);
+  const all = files.map((file) => {
+    const extension = String(file.name ?? '').split('.').pop()?.toLowerCase() ?? '';
+    const fileLanguage = runtimeFor(file.language) || runtimeFor(extension) ||
+      (/^(?:css|scss)$/.test(extension) ? 'css' : '');
+    if (!fileLanguage) return null;
+    return { file, language: fileLanguage, preview: file.preview ?? '', kind: describeSource(fileLanguage, file.preview ?? '') };
+  }).filter(Boolean);
+  // Stylesheets are not runnable on their own; they ride along with a page.
+  const entries = all.filter((entry) => entry.language !== 'css');
+  if (!entries.length) return null;
+  // A page project (index.html plus scripts/styles) previews in the drawer; a
+  // GUI script (tkinter, PyQt, pygame) opens in a window on this computer;
+  // everything else runs in the console.
+  const page = entries.find((entry) => entry.kind.page);
+  const windowed = entries.find((entry) => entry.kind.window);
+  const target = page ?? windowed ?? entries[0];
+  const mode = page ? 'page' : windowed ? 'window' : 'console';
+
   const panel = node('details', 'drawer-prompt artifact-runner');
-  panel.append(node('summary', '', `Run ${target.name}`));
+  panel.append(node('summary', '', `Run ${target.file.name}`));
   const form = node('form', 'brief-edit');
-  const label = node('label', '', 'Input (optional — answers the script’s prompts, one per line)');
-  const input = node('textarea', '');
-  input.rows = 2;
-  input.placeholder = 'Type any input the script reads, one value per line.';
-  label.append(input);
-  const actions = node('div', 'brief-edit-grid');
-  const run = node('button', 'secondary', 'Run');
-  run.type = 'submit';
+
   const status = node('p', 'task-meta', '');
   status.setAttribute('role', 'status');
   const runtime = node('p', 'task-meta', '');
   runtime.setAttribute('role', 'status');
   const hint = node('p', 'task-error');
   hint.hidden = true;
+
+  const actions = node('div', 'brief-edit-grid');
+  const run = node('button', 'secondary', 'Run');
+  run.type = 'submit';
+  actions.append(run);
+
+  let collectInput = () => '';
+  let inputArea = null;
+  let promptFields = [];
   const output = node('pre', 'artifact-code');
   output.hidden = true;
   const code = node('code', '');
   output.append(code);
-  actions.append(run);
-  form.append(label, actions, runtime, status, hint, output);
+
+  const preview = node('div', 'artifact-preview');
+  preview.hidden = true;
+
+  if (mode === 'console') {
+    const prompts = inputPrompts(target.preview);
+    if (prompts.length) {
+      // One labelled box per input() call, so the script's questions are
+      // visible before the first run instead of a single mystery textarea.
+      const grid = node('div', 'artifact-inputs');
+      for (const [index, prompt] of prompts.entries()) {
+        const label = node('label', '', prompt || `Input ${index + 1}`);
+        const field = node('input', '');
+        field.type = 'text';
+        field.autocomplete = 'off';
+        label.append(field);
+        grid.append(label);
+        promptFields.push(field);
+      }
+      form.append(grid);
+      collectInput = () => promptFields.map((field) => field.value).join('\n') + (promptFields.length ? '\n' : '');
+    } else {
+      const label = node('label', '', 'Input (optional — answers the script’s prompts, one per line)');
+      const input = node('textarea', '');
+      input.rows = 2;
+      input.placeholder = 'Type any input the script reads, one value per line.';
+      label.append(input);
+      inputArea = input;
+      form.append(label);
+      collectInput = () => input.value;
+    }
+  } else if (mode === 'window') {
+    form.append(node('p', 'task-meta',
+      'This is a desktop app: pressing Run opens it in its own window on the computer running the office.'));
+  } else {
+    form.append(node('p', 'task-meta',
+      'This is a web app: pressing Run starts it in the preview below.'));
+  }
+
+  form.append(actions, runtime, status, hint);
+  if (mode === 'console') form.append(output);
+  else if (mode === 'page') form.append(preview);
+
   // When the panel opens, ask the server which interpreter it will use so a
   // missing or placeholder Python shows before the user presses Run.
   let checked = false;
   panel.addEventListener('toggle', async () => {
     if (!panel.open || checked) return;
     checked = true;
-    if (runLanguage !== 'python') return;
+    if (target.language !== 'python') return;
     try {
       const response = await fetch('/api/backends/run');
       if (!response.ok) return;
@@ -314,45 +379,98 @@ function codeRunner(files, language) {
       // The status line is optional; Run still reports the real error.
     }
   });
+
+  async function runPage() {
+    // Inline sibling scripts/styles into one page and show it in a sandboxed
+    // frame (no same-origin access to the office, so the code stays isolated).
+    const pageFiles = await Promise.all(all.filter((entry) => entry.language !== 'python').map(async (entry) => ({
+      name: entry.file.name,
+      language: entry.language === 'html' ? 'html' : entry.language === 'javascript' ? 'javascript' : 'css',
+      source: await fullSource(entry.file.file, entry.preview),
+    })));
+    const html = buildPreviewPage(pageFiles);
+    const frame = node('iframe', 'artifact-frame');
+    frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-modals');
+    frame.setAttribute('title', `${target.file.name} preview`);
+    frame.srcdoc = html;
+    preview.replaceChildren(frame);
+    preview.hidden = false;
+    status.textContent = 'The app is running in the preview below.';
+  }
+
+  async function runWindow() {
+    // Launch detached on the serving computer; the server watches for an
+    // immediate crash (missing tkinter, syntax error) and reports it.
+    const launchFiles = entries.filter((entry) => entry.file.file?.id)
+      .map((entry) => ({ id: entry.file.file.id, name: entry.file.name }));
+    const response = await fetch('/api/backends/open', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        language: target.language,
+        files: launchFiles,
+        source: target.preview,
+      }),
+    });
+    const result = await response.json();
+    if (!response.ok || !result.ok) throw new Error(result.error || 'The app could not open a window.');
+    status.textContent = result.running === false
+      ? 'The app ran and closed right away (exit 0).'
+      : 'The app is opening in its own window on this computer — check your taskbar for it.';
+  }
+
+  async function runConsole() {
+    const input = collectInput();
+    const response = await fetch('/api/backends/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        language: target.language,
+        input,
+        files: target.file.file ? [{ id: target.file.file.id }] : [],
+        source: target.preview,
+      }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'The script could not be run.');
+    const parts = [];
+    if (result.stdout) parts.push(result.stdout);
+    if (result.stderr) parts.push(`stderr:\n${result.stderr}`);
+    if (result.timedOut || result.error) parts.push(result.error || 'The script timed out.');
+    else if (result.exitCode === 0) parts.push('— finished successfully (exit 0) —');
+    else parts.push(`— exited with code ${result.exitCode} —`);
+    if (result.truncated) parts.push('… output was truncated.');
+    const hintText = inputHint(target.preview, result.stdout, result.stderr);
+    if (hintText) {
+      hint.textContent = hintText;
+      hint.hidden = false;
+      const firstEmpty = promptFields.find((field) => !field.value.trim());
+      (firstEmpty ?? inputArea)?.focus();
+    }
+    code.textContent = parts.join('\n').trim();
+    output.hidden = false;
+    status.textContent = result.ok ? `Ran in ${result.durationMs} ms.` : 'The script reported an error.';
+  }
+
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     run.disabled = true;
-    status.textContent = 'Running…';
+    status.textContent = mode === 'window' ? 'Opening a window…' : 'Running…';
     hint.hidden = true;
     hint.textContent = '';
-    output.hidden = true;
-    code.textContent = '';
+    if (mode === 'console') {
+      output.hidden = true;
+      code.textContent = '';
+    }
+    if (mode === 'page') preview.hidden = true;
     try {
-      const response = await fetch('/api/backends/run', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          language: runLanguage,
-          input: input.value,
-          files: target.file ? [{ id: target.file.id }] : [],
-          source: target.preview ?? '',
-        }),
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || 'The script could not be run.');
-      const parts = [];
-      if (result.stdout) parts.push(result.stdout);
-      if (result.stderr) parts.push(`stderr:\n${result.stderr}`);
-      if (result.timedOut || result.error) parts.push(result.error || 'The script timed out.');
-      else if (result.exitCode === 0) parts.push('— finished successfully (exit 0) —');
-      else parts.push(`— exited with code ${result.exitCode} —`);
-      if (result.truncated) parts.push('… output was truncated.');
-      const hintText = inputHint(target.preview ?? '', result.stdout, result.stderr);
-      if (hintText) {
-        hint.textContent = hintText;
-        hint.hidden = false;
-        if (!input.value.trim()) input.focus();
-      }
-      code.textContent = parts.join('\n').trim();
-      output.hidden = false;
-      status.textContent = result.ok ? `Ran in ${result.durationMs} ms.` : 'The script reported an error.';
+      if (mode === 'page') await runPage();
+      else if (mode === 'window') await runWindow();
+      else await runConsole();
     } catch (error) {
-      status.textContent = error.message;
+      status.textContent = mode === 'window' ? 'The app could not open.' : 'The script reported an error.';
+      hint.textContent = error.message;
+      hint.hidden = false;
     } finally {
       run.disabled = false;
     }

@@ -164,3 +164,43 @@ test('the run check reports whether Python is available and its version', async 
   assert.equal(info.python.available, true);
   assert.match(info.python.version, /^3\.\d+\.\d+/);
 });
+
+test('the open route launches a window app and reports an immediate crash', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'office-out-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const crashing = 'bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee.py';
+  await writeFile(join(root, crashing), 'raise SystemExit("window toolkit missing")\n');
+  const middleware = createBackendsMiddleware(root, { getApiKey: () => '' });
+  const server = createServer((req, res) => middleware(req, res, () => {
+    res.writeHead(404); res.end();
+  }));
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+
+  const post = (body) => fetch(`${base}/api/backends/open`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: base },
+    body: JSON.stringify(body),
+  });
+
+  // An app that exits non-zero at once is reported as a failure with its message.
+  const crashed = await post({ language: 'python', files: [{ id: crashing, name: 'main.py' }] });
+  assert.equal(crashed.status, 422);
+  const crashBody = await crashed.json();
+  assert.equal(crashBody.ok, false);
+  assert.match(crashBody.error, /window toolkit missing/);
+
+  // A script that exits cleanly right away counts as launched.
+  const clean = await post({ language: 'python', source: 'print("opened and closed")\n' });
+  assert.equal(clean.status, 200);
+  const cleanBody = await clean.json();
+  assert.equal(cleanBody.ok, true);
+  assert.equal(cleanBody.running, false);
+
+  const unsupported = await post({ language: 'ruby', source: 'puts 1' });
+  assert.equal(unsupported.status, 400);
+  const empty = await post({ language: 'python' });
+  assert.equal(empty.status, 400);
+});

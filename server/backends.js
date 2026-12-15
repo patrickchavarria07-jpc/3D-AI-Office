@@ -13,11 +13,12 @@ import { runWriting } from './writing.js';
 import { runImages } from './images.js';
 import { runCoding, runQa, runTesting } from './coding.js';
 import { outputContentType } from './output-files.js';
-import { canRun, readCodeFile, runCode } from './code-run.js';
+import { canRun, launchCode, readCodeFile, runCode } from './code-run.js';
 
 const prefix = '/api/backends';
 const filePrefix = `${prefix}/file/`;
 const runPath = `${prefix}/run`;
+const openPath = `${prefix}/open`;
 const runLanguages = new Set(['python', 'javascript']);
 const pythonCheckScript = 'import sys; print(sys.version.split()[0])';
 const outputId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.[a-z0-9]{1,5}$/i;
@@ -84,6 +85,37 @@ export function createBackendsMiddleware(root = resolve('.office-media/outputs')
     if (!localHost.test(host ?? '') || !localAddress.has(req.socket.remoteAddress) ||
       (req.method === 'POST' && origin !== `http${req.socket.encrypted ? 's' : ''}://${host}`)) {
       return json(res, 403, { error: 'Open the office from localhost to run server tasks.' });
+    }
+    if (path === openPath && req.method === 'POST') {
+      // The user pressed Run on a script with a window: start it detached on
+      // this computer so its GUI appears. Console languages still run via
+      // POST /api/backends/run; HTML/DOM pages render in the preview frame.
+      if (req.headers['content-type']?.split(';')[0] !== 'application/json') {
+        return json(res, 415, { error: 'Expected a JSON request.' });
+      }
+      let payload;
+      try {
+        payload = await readJson(req);
+      } catch {
+        payload = null;
+      }
+      if (!payload) return json(res, 400, { error: 'Invalid request.' });
+      const language = runLanguages.has(payload.language) ? payload.language : '';
+      if (!language) return json(res, 400, { error: 'Opening a window is only supported for Python and JavaScript apps.' });
+      const requested = Array.isArray(payload.files) ? payload.files.filter((file) => typeof file?.id === 'string').slice(0, 8) : [];
+      let source = '';
+      const files = [];
+      for (const entry of requested) {
+        const content = await readCodeFile(root, entry.id);
+        if (!content) continue;
+        const name = typeof entry.name === 'string' ? entry.name : '';
+        if (!source) source = content;
+        if (name) files.push({ name: name.split(/[\\/]/).pop(), source: content });
+      }
+      if (!source && typeof payload.source === 'string') source = payload.source.slice(0, 60000);
+      if (!source.trim()) return json(res, 400, { error: 'There is no code to open. Open the task after it finishes, then try again.' });
+      const result = await launchCode({ language, source, files });
+      return json(res, result.ok ? 200 : 422, { language, ...result });
     }
     if (path === runPath && req.method === 'GET') {
       // Report which local interpreters are available so the Run panel can
