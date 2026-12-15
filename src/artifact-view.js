@@ -247,6 +247,26 @@ const runtimeFor = (code) => ({
   py: 'python', python: 'python', js: 'javascript', javascript: 'javascript', mjs: 'javascript',
 }[String(code ?? '').toLowerCase()] ?? '');
 
+// Explain the most common Run failure: the script asked for input the user did
+// not type, so the first input()/readline() hit end-of-file. Returns a hint
+// string when the output looks like that, otherwise an empty string.
+export function inputHint(source, stdout, stderr) {
+  if (!/(?:EOFError|end-of-file when reading a line|EOF when reading a line)/i.test(stderr || '')) return '';
+  const trimmed = (stdout || '').trim();
+  const lastLine = trimmed ? trimmed.split(/\n/).pop().trim() : '';
+  const asked = /[:?]$/.test(lastLine) ? ` for “${lastLine}”` : '';
+  const prompts = [...(source || '').matchAll(/\binput\s*\(\s*(?:f?["']([^"'\n]*)["'])?/g)]
+    .map((match) => (match[1] || '').trim())
+    .filter(Boolean);
+  const count = prompts.length;
+  const list = count ? `: ${prompts.map((prompt) => `“${prompt}”`).join(', ')}` : '';
+  const asks = count
+    ? ` The script asks for ${count === 1 ? 'input' : `${count} answers`}${list}.`
+    : '';
+  const example = count <= 1 ? '' : ' (e.g. `1`, `2`, `3` on separate lines for a calculator)';
+  return `The script was waiting for input${asked}, but the Input box above was empty, so it stopped at end-of-file.${asks} Type the answers${example} in the Input box, one per line, then press Run again.`;
+}
+
 function codeRunner(files, language) {
   const runnable = files.filter((file) => runtimeFor(file.language || language));
   if (!runnable.length) return null;
@@ -255,7 +275,7 @@ function codeRunner(files, language) {
   const panel = node('details', 'drawer-prompt artifact-runner');
   panel.append(node('summary', '', `Run ${target.name}`));
   const form = node('form', 'brief-edit');
-  const label = node('label', '', 'Input (stdin, optional)');
+  const label = node('label', '', 'Input (optional — answers the script’s prompts, one per line)');
   const input = node('textarea', '');
   input.rows = 2;
   input.placeholder = 'Type any input the script reads, one value per line.';
@@ -267,12 +287,14 @@ function codeRunner(files, language) {
   status.setAttribute('role', 'status');
   const runtime = node('p', 'task-meta', '');
   runtime.setAttribute('role', 'status');
+  const hint = node('p', 'task-error');
+  hint.hidden = true;
   const output = node('pre', 'artifact-code');
   output.hidden = true;
   const code = node('code', '');
   output.append(code);
   actions.append(run);
-  form.append(label, actions, runtime, status, output);
+  form.append(label, actions, runtime, status, hint, output);
   // When the panel opens, ask the server which interpreter it will use so a
   // missing or placeholder Python shows before the user presses Run.
   let checked = false;
@@ -296,6 +318,8 @@ function codeRunner(files, language) {
     event.preventDefault();
     run.disabled = true;
     status.textContent = 'Running…';
+    hint.hidden = true;
+    hint.textContent = '';
     output.hidden = true;
     code.textContent = '';
     try {
@@ -318,6 +342,12 @@ function codeRunner(files, language) {
       else if (result.exitCode === 0) parts.push('— finished successfully (exit 0) —');
       else parts.push(`— exited with code ${result.exitCode} —`);
       if (result.truncated) parts.push('… output was truncated.');
+      const hintText = inputHint(target.preview ?? '', result.stdout, result.stderr);
+      if (hintText) {
+        hint.textContent = hintText;
+        hint.hidden = false;
+        if (!input.value.trim()) input.focus();
+      }
       code.textContent = parts.join('\n').trim();
       output.hidden = false;
       status.textContent = result.ok ? `Ran in ${result.durationMs} ms.` : 'The script reported an error.';
