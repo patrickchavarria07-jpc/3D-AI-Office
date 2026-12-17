@@ -6,6 +6,7 @@ import {
 } from './state.js';
 import { loadTasks, saveTasks, taskRole, taskTypes } from './tasks.js';
 import { backendRunsOnServer, resolveBackend } from './backends.js';
+import { fetchJsonWithRetry, retryNote } from './retry.js';
 import { countShortsImages, isHistoryTask, isVideoTask, targetShortsImages, formatPresets } from './history-shorts.js';
 import { hookOpenerOf } from './originality.js';
 import { completeLineFor } from './personalities.js';
@@ -53,7 +54,7 @@ for (const task of tasks) {
     if (agent) releaseAssignment(task, agent);
     updateTask(tasks, task.id, {
       status: 'failed', assigneeId: null, progress: 0,
-      artifacts: { ...task.artifacts, error: 'Work was interrupted. Retry to start it again.' },
+      artifacts: { ...task.artifacts, retrying: undefined, error: 'Work was interrupted. Retry to start it again.' },
     });
     continue;
   }
@@ -96,6 +97,7 @@ function startTask(task) {
   if (!agent || !assignTask(task.id, agent.id, tasks, agents)) return;
   if (runsOnServer(task)) {
     delete task.artifacts.error;
+    delete task.artifacts.retrying;
     // Dispatch by backend id so a newly registered server backend runs
     // through the generic runner without touching the task runner.
     if (backend?.id === 'research') void runResearch(task);
@@ -117,7 +119,7 @@ function cancelTask(id) {
     if (agentHasActiveTask(agent, tasks)) agent.status = 'Idle';
     agent.task = '';
   }
-  updateTask(tasks, id, { status: 'cancelled', assigneeId: null, progress: 0, artifacts: { ...task.artifacts, error: undefined } });
+  updateTask(tasks, id, { status: 'cancelled', assigneeId: null, progress: 0, artifacts: { ...task.artifacts, retrying: undefined, error: undefined } });
   saveTaskChanges();
 }
 
@@ -383,15 +385,29 @@ function saveTaskChanges() {
 }
 
 // Ask the planner to turn a free-form prompt into a validated task template.
-async function planTask(prompt, attachments) {
-  const response = await fetch('/api/gemini/plan', {
+// Gemini rate limits surface as 429 here too, so the request joins the same
+// automatic retry cycle as task runs; `onRetry` surfaces the wait to the UI.
+async function planTask(prompt, attachments, onRetry) {
+  const { status, result } = await fetchJsonWithRetry('/api/gemini/plan', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ prompt, attachments }),
-  });
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error || 'The planner could not finish.');
+  }, { onRetry });
+  if (status < 200 || status >= 300) throw new Error(result?.error || 'The planner could not finish.');
   return result.template;
+}
+
+// Surface an automatic retry on the task card. Research failures also carry
+// the subjects a failed attempt already checked, so the next attempt picks
+// them up from task.artifacts instead of re-burning quota on the same work.
+function noteRetry(task, controller, info) {
+  if (controller.signal.aborted) return;
+  if (Array.isArray(info.result?.pending)) task.artifacts.pending = info.result.pending;
+  if (Array.isArray(info.result?.attemptedTopics)) task.artifacts.attemptedTopics = info.result.attemptedTopics;
+  updateTask(tasks, task.id, {
+    artifacts: { ...task.artifacts, retrying: retryNote(info) },
+  });
+  saveTaskChanges();
 }
 
 // Upload one attachment to the local server and return its stored record.
@@ -447,7 +463,7 @@ function advanceTasks(minute) {
 async function runResearch(task) {
   const controller = new AbortController();
   taskRuns.set(task.id, controller);
-  const { brief: previous, feedback, addImages, pending, attemptedTopics, workflow, format } = task.artifacts;
+  const { brief: previous, feedback, addImages, workflow, format } = task.artifacts;
   const otherBriefs = tasks.filter((other) => other.id !== task.id && other.artifacts.brief)
     .map((other) => other.artifacts.brief);
   const topics = otherBriefs.map((brief) => brief.topic);
@@ -458,18 +474,28 @@ async function runResearch(task) {
     .filter((hook) => typeof hook === 'string' && hook.trim()).slice(-16);
   const recentOpeners = recentHooks.map(hookOpenerOf).filter(Boolean);
   try {
-    const response = await fetch(workflow === 'uap' ? '/api/gemini/uap-research' : '/api/gemini/history-research', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt: task.description, topics, previous, feedback, addImages, pending, attemptedTopics, style: task.artifacts.style, format: task.artifacts.format, recentHooks, recentOpeners }),
-      signal: controller.signal,
-    });
-    const result = await response.json();
+    const { status, result } = await fetchJsonWithRetry(
+      workflow === 'uap' ? '/api/gemini/uap-research' : '/api/gemini/history-research',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        // Built per attempt so the pending/attemptedTopics a failed attempt
+        // reported (harvested in noteRetry) are sent on the next try and the
+        // retry skips subjects that were already checked.
+        body: () => JSON.stringify({
+          prompt: task.description, topics, previous, feedback, addImages,
+          pending: task.artifacts.pending, attemptedTopics: task.artifacts.attemptedTopics,
+          style: task.artifacts.style, format: task.artifacts.format, recentHooks, recentOpeners,
+        }),
+      },
+      { onRetry: (info) => noteRetry(task, controller, info) },
+    );
     if (controller.signal.aborted) return;
-    if (!response.ok) {
-      if (Array.isArray(result.pending)) task.artifacts.pending = result.pending;
-      if (Array.isArray(result.attemptedTopics)) task.artifacts.attemptedTopics = result.attemptedTopics;
-      throw new Error(result.error);
+    if (status < 200 || status >= 300) {
+      if (Array.isArray(result?.pending)) task.artifacts.pending = result.pending;
+      if (Array.isArray(result?.attemptedTopics)) task.artifacts.attemptedTopics = result.attemptedTopics;
+      throw new Error(result?.error || 'Research failed. Try again.');
     }
     const agent = agents.find((agent) => agent.task === task.id);
     if (task.artifacts.kind === 'history-batch') {
@@ -514,7 +540,7 @@ async function runResearch(task) {
     }
     updateTask(tasks, task.id, {
       status: 'failed', assigneeId: null,
-      artifacts: { ...task.artifacts, error: error instanceof SyntaxError
+      artifacts: { ...task.artifacts, retrying: undefined, error: error instanceof SyntaxError
         ? 'Research needs the local Vite server. Open the office with npm run dev or npm run preview.'
         : error.message || 'Research failed. Try again.' },
     });
@@ -534,20 +560,19 @@ async function runBackend(task, backendId) {
   const { feedback, artifact } = task.artifacts;
   const attachments = (task.attachments ?? []).map(({ name, ref, type, size }) => ({ name, ref, type, size }));
   try {
-    const response = await fetch(`/api/backends/${encodeURIComponent(backendId)}`, {
+    const { status, result } = await fetchJsonWithRetry(`/api/backends/${encodeURIComponent(backendId)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+      signal: controller.signal,
+      body: () => JSON.stringify({
         ...(task.fields ?? {}),
         prompt: task.description || task.title,
         attachments,
         ...(feedback && artifact ? { previous: artifact, feedback } : {}),
       }),
-      signal: controller.signal,
-    });
-    const result = await response.json();
+    }, { onRetry: (info) => noteRetry(task, controller, info) });
     if (controller.signal.aborted) return;
-    if (!response.ok) throw new Error(result.error);
+    if (status < 200 || status >= 300) throw new Error(result?.error || 'The task failed. Try again.');
     if (!result.artifact) throw new Error('The task finished without producing a result.');
     const agent = agents.find((agent) => agent.task === task.id);
     if (agent) {
@@ -556,7 +581,7 @@ async function runBackend(task, backendId) {
     }
     updateTask(tasks, task.id, {
       status: 'needs_review', progress: 100,
-      artifacts: { ...task.artifacts, artifact: result.artifact, feedback: undefined, error: undefined },
+      artifacts: { ...task.artifacts, artifact: result.artifact, feedback: undefined, retrying: undefined, error: undefined },
     });
     announceCompletion(task);
     saveTaskChanges();
@@ -568,6 +593,7 @@ async function runBackend(task, backendId) {
       status: 'failed', assigneeId: null, progress: 0,
       artifacts: {
         ...task.artifacts,
+        retrying: undefined,
         error: error instanceof SyntaxError
           ? 'This task needs the local Vite server. Open the office with npm run dev or npm run preview.'
           : error.message || 'The task failed. Try again.',

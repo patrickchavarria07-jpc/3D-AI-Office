@@ -382,6 +382,9 @@ export function createTaskWorkspace({ startTask, reviewTask, openVideo, findMore
 
   function workingMessageFor(task) {
     if (task.status !== 'in_progress') return '';
+    // A task waiting out an automatic Gemini retry says so instead of the
+    // generic working message; see src/retry.js.
+    if (task.artifacts.retrying) return task.artifacts.retrying;
     if (isVideoTask(task)) return 'Rendering locally…';
     if (isHistoryTask(task)) return 'Checking sources and drafting…';
     const backend = resolveBackend(task)?.id;
