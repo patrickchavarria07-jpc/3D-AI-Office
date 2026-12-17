@@ -21,6 +21,7 @@ src/
   backends.js              Backend registry: role, server flag, and type mapping
   task-template.js         Task template schema and planner-output validation
   tasks.js                 Task records, presets, and attachment model
+  retry.js                 Automatic 20-attempt retries for Gemini-backed requests
   layout.js                Desk positions and shared office dimensions
   scene/
     primitives.js          Geometry and material helpers

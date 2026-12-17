@@ -6,6 +6,7 @@ import { deskCapacity } from './layout.js';
 import { historyPrompt, uapPrompt, formatPresets } from './history-shorts.js';
 import { recentApprovalCount, summarizeFormats } from './originality.js';
 import { createTaskWorkspace } from './task-workspace.js';
+import { retryNote } from './retry.js';
 import { node, taskButton, taskChip } from './ui-elements.js';
 
 const list = document.querySelector('#agent-list');
@@ -86,7 +87,8 @@ export function createUI({ tasks, selectAgent, setStatus, addAgent, editAgent, r
     planButton.disabled = true;
     setPlanStatus('Planning…');
     try {
-      const template = await planTask(prompt, pendingAttachments);
+      const template = await planTask(prompt, pendingAttachments,
+        (info) => setPlanStatus(retryNote(info)));
       applyTemplate(template);
       setPlanStatus(`Planned for ${template.backend}${template.confidence ? ` (${template.confidence} confidence)` : ''}. Review before creating.`);
     } catch (error) {

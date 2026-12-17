@@ -101,6 +101,15 @@ Adding a new kind of work is a matter of registering a backend in
 dispatches every server backend through one generic path, so it needs no
 rewiring.
 
+**Automatic retries.** Gemini is occasionally rate limited or briefly
+unavailable, so server tasks (research, writing, images, coding, testing, QA)
+and the planner retry on their own: each run makes up to 20 attempts with
+growing waits between them, and the task card shows *rate limited — retrying
+(attempt N of 20)* while it waits (`src/retry.js`). Deterministic failures —
+a bad request, a missing API key, a reply that is not JSON — still fail
+immediately with the real message. If all 20 attempts fail, the task is
+marked failed and **Retry** starts another full round of 20.
+
 **Plan with AI.** In **Tasks → New task**, type a prompt and press **Plan with
 AI**. The planner (a Gemini classifier at `/api/gemini/plan`) reads the prompt
 and any attached files and proposes a task template — which backend should run
